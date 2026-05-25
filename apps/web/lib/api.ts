@@ -16,6 +16,7 @@ export const api = {
   correlate: (id: string) => json<CorrelationData>(`/api/incidents/${id}/correlate`),
   schema: () => json<Array<{ name: string; columns: Array<{ name: string; type: string }> }>>("/api/sql/schema"),
   sql: (query: string) => json<SqlResult>("/api/sql/query", { method: "POST", body: JSON.stringify({ query }) }),
+  copilot: (prompt: string) => json<{ query: string }>("/api/sql/copilot", { method: "POST", body: JSON.stringify({ prompt }) }),
   async rca(incidentId: string, correlationData: CorrelationData, onChunk: (chunk: string) => void) {
     const response = await fetch(`${API_URL}/api/rca/generate`, {
       method: "POST",

@@ -1,53 +1,153 @@
-import Anthropic from "@anthropic-ai/sdk";
 import type { CorrelationData } from "@incisor/types";
-import { env } from "../../config/env.js";
 
 export class ClaudeService {
-  private client = env.ANTHROPIC_API_KEY ? new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }) : null;
-
+  /**
+   * Generates a dynamic Root Cause Analysis (RCA) report locally.
+   * Completely offline, lightweight, and zero-cost.
+   */
   async *generateRca(correlationData: CorrelationData): AsyncGenerator<string> {
-    const prompt = this.buildPrompt(correlationData);
+    yield this.localRca(correlationData);
+  }
 
-    if (!this.client) {
-      yield this.localRca(correlationData);
-      return;
-    }
+  /**
+   * Custom Local Semantic SQL Compiler (NLP Engine).
+   * Parses natural language questions into syntactically valid SQLite / Coral SQL queries.
+   * Completely local, offline, in-memory, and zero-cost.
+   */
+  async generateSql(
+    prompt: string,
+    schema: Array<{ name: string; columns: Array<{ name: string; type: string }> }>
+  ): Promise<string> {
+    const promptLower = prompt.toLowerCase().trim();
 
-    const stream = await this.client.messages.create({
-      model: "claude-3-5-sonnet-latest",
-      max_tokens: 1800,
-      temperature: 0.2,
-      stream: true,
-      system: "You are an expert incident commander. Produce concise, evidence-backed RCA reports in markdown with confidence levels and clear remediation.",
-      messages: [{ role: "user", content: prompt }]
-    });
+    // 1. Detect target table from dynamic schemas
+    let targetTable: string | null = null;
+    let maxMatchScore = 0;
 
-    for await (const event of stream) {
-      if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-        yield event.delta.text;
+    for (const table of schema) {
+      const tableName = table.name.toLowerCase();
+      let score = 0;
+
+      if (promptLower.includes(tableName)) {
+        score += 15;
+      } else {
+        // Match table sub-segments (e.g. "commits" matches "github.commits")
+        const parts = tableName.split(/[._]/);
+        for (const part of parts) {
+          if (part.length > 2 && promptLower.includes(part)) {
+            score += 5;
+          }
+        }
+      }
+
+      if (score > maxMatchScore) {
+        maxMatchScore = score;
+        targetTable = table.name;
       }
     }
+
+    // Default target table fallback
+    if (!targetTable || maxMatchScore === 0) {
+      targetTable = "incidents";
+    }
+
+    const matchedTableSchema = schema.find((t) => t.name === targetTable);
+    const columns = matchedTableSchema ? matchedTableSchema.columns.map((c) => c.name) : [];
+
+    // 2. Select columns extraction (e.g. "show id and title")
+    let selectFields = "*";
+    if (columns.length > 0) {
+      const foundCols = columns.filter((col) => {
+        const colLower = col.toLowerCase();
+        if (colLower.length <= 2) return false;
+        
+        // Match if mentioned as an isolated word in the select context
+        const regex = new RegExp(`\\b${colLower}\\b`);
+        return regex.test(promptLower);
+      });
+
+      if (foundCols.length > 0) {
+        selectFields = foundCols.join(", ");
+      }
+    }
+
+    // 3. Dynamic Filter & Condition extraction (WHERE clause)
+    const whereConditions: string[] = [];
+
+    if (matchedTableSchema) {
+      for (const col of matchedTableSchema.columns) {
+        const colLower = col.name.toLowerCase();
+
+        if (promptLower.includes(colLower)) {
+          // A: Greater than logic
+          const gtMatch = promptLower.match(new RegExp(`${colLower}\\s*(is\\s+)?(greater\\s+than|>)\\s*(\\d+)`));
+          if (gtMatch) {
+            whereConditions.push(`${col.name} > ${gtMatch[3]}`);
+            continue;
+          }
+
+          // B: Less than logic
+          const ltMatch = promptLower.match(new RegExp(`${colLower}\\s*(is\\s+)?(less\\s+than|<)\\s*(\\d+)`));
+          if (ltMatch) {
+            whereConditions.push(`${col.name} < ${ltMatch[3]}`);
+            continue;
+          }
+
+          // C: Direct equality matcher
+          const eqMatch = promptLower.match(new RegExp(`${colLower}\\s*(is|=|equals)\\s*['"]?([a-zA-Z0-9_-]+)['"]?`));
+          if (eqMatch) {
+            const value = eqMatch[2];
+            // Filter out query keywords
+            if (value !== "greater" && value !== "less") {
+              const isNumeric = col.type.toLowerCase().includes("int") || col.type.toLowerCase().includes("number");
+              const quote = isNumeric ? "" : "'";
+              whereConditions.push(`${col.name} = ${quote}${value}${quote}`);
+              continue;
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Supply robust defaults for dynamic third-party demo sources (like github)
+    if (targetTable === "github.commits") {
+      if (!whereConditions.some((c) => c.toLowerCase().includes("owner"))) {
+        whereConditions.push("owner = 'harshhhuu'");
+      }
+      if (!whereConditions.some((c) => c.toLowerCase().includes("repo"))) {
+        whereConditions.push("repo = 'Incisor-AI'");
+      }
+    }
+
+    // 5. Order clause compilation
+    let orderClause = "";
+    if (promptLower.includes("latest") || promptLower.includes("recent") || promptLower.includes("newest")) {
+      if (columns.includes("last_seen")) {
+        orderClause = " ORDER BY last_seen DESC";
+      } else if (columns.includes("timestamp")) {
+        orderClause = " ORDER BY timestamp DESC";
+      } else if (columns.includes("deployed_at")) {
+        orderClause = " ORDER BY deployed_at DESC";
+      }
+    }
+
+    // 6. Limit clause compilation
+    let limitClause = "";
+    const limitMatch = promptLower.match(/(limit|first|top)\s*(\d+)/);
+    if (limitMatch) {
+      limitClause = ` LIMIT ${limitMatch[2]}`;
+    } else if (targetTable.startsWith("github.") || targetTable.startsWith("slack.")) {
+      // Protect remote API calls from overloading
+      limitClause = " LIMIT 5";
+    }
+
+    const whereClause = whereConditions.length > 0 ? ` WHERE ${whereConditions.join(" AND ")}` : "";
+    return `SELECT ${selectFields} FROM ${targetTable}${whereClause}${orderClause}${limitClause};`;
   }
 
-  private buildPrompt(data: CorrelationData) {
-    return `Generate a production incident RCA using this correlated incident intelligence.
-
-Required sections:
-- Executive summary
-- Timeline
-- Likely root cause
-- Impacted systems
-- Suspected commits
-- Remediation suggestions
-- Follow-up actions
-- Confidence levels
-
-Use markdown, collapsible <details> sections where helpful, and cite evidence from alerts, Slack, commits, and metrics.
-
-Correlation JSON:
-${JSON.stringify(data, null, 2)}`;
-  }
-
+  /**
+   * Complete Offline RCA generator output.
+   */
   private localRca(data: CorrelationData) {
     const commit = data.commits[0];
     const metric = data.metrics[0];

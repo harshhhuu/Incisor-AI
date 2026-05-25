@@ -1,11 +1,11 @@
 import { cn } from "@incisor/ui";
 
 const tone = {
-  critical: "border-rose-400/30 bg-rose-500/15 text-rose-200",
-  high: "border-amber-400/30 bg-amber-500/15 text-amber-200",
-  medium: "border-cyan-400/30 bg-cyan-500/15 text-cyan-200",
-  low: "border-slate-400/30 bg-slate-500/15 text-slate-200",
-  success: "border-emerald-400/30 bg-emerald-500/15 text-emerald-200"
+  critical: "border-rose-300 bg-rose-50 text-rose-700",
+  high: "border-amber-300 bg-amber-50 text-amber-700",
+  medium: "border-cyan-300 bg-cyan-50 text-cyan-700",
+  low: "border-slate-300 bg-slate-50 text-slate-600",
+  success: "border-emerald-300 bg-emerald-50 text-emerald-700"
 };
 
 export function Badge({ children, variant = "low" }: { children: React.ReactNode; variant?: keyof typeof tone }) {

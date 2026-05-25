@@ -1,0 +1,43 @@
+name: buildkite
+version: "1.0.0"
+description: "Buildkite Custom Source Connector for Coral MCP"
+auth:
+  type: bearer
+  env: BUILDKITE_API_TOKEN
+
+tables:
+  - name: builds
+    description: "Buildkite pipeline builds"
+    url: "https://api.buildkite.com/v2/organizations/{org_slug}/pipelines/{pipeline_slug}/builds"
+    method: GET
+    params:
+      - name: org_slug
+        type: string
+        required: true
+      - name: pipeline_slug
+        type: string
+        required: true
+      - name: branch
+        type: string
+        required: false
+      - name: commit
+        type: string
+        required: false
+      - name: state
+        type: string
+        required: false
+    schema:
+      id: string
+      number: integer
+      state: string
+      message: string
+      commit: string
+      branch: string
+      env: object
+      created_at: string
+      started_at: string
+      finished_at: string
+      creator:
+        id: string
+        name: string
+        email: string

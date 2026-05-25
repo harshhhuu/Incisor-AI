@@ -6,6 +6,52 @@ import { cache } from "../cache/MemoryCache.js";
 
 const sourceNames: SourceHealth["source"][] = ["Sentry", "GitHub", "PagerDuty", "Datadog", "Slack", "Coral"];
 
+import { execFile } from "child_process";
+import { promisify } from "util";
+import path from "path";
+import fs from "fs";
+import { fileURLToPath } from "url";
+
+const execFileAsync = promisify(execFile);
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function getCoralExePath(): string {
+  const candidates = [
+    path.resolve(__dirname, "../../../../coral.exe"),
+    path.resolve(process.cwd(), "coral.exe"),
+    path.resolve(process.cwd(), "../../coral.exe"),
+    "d:\\NMIMS - MCA\\Coral Hackathon\\IncisorAI\\coral.exe"
+  ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      console.log(`[CoralService] Found Coral CLI at: ${candidate}`);
+      return candidate;
+    }
+  }
+
+  console.warn("[CoralService] Coral CLI not found in candidate paths. Falling back to default 'coral'.");
+  return "coral";
+}
+
+const CORAL_PATH = getCoralExePath();
+
+let hasCoralCli: boolean | null = null;
+async function checkCoralCli(): Promise<boolean> {
+  if (hasCoralCli !== null) return hasCoralCli;
+  try {
+    // Run version check using execFileAsync (doesn't spawn a shell and handles paths with spaces)
+    await execFileAsync(CORAL_PATH, ["--version"]);
+    hasCoralCli = true;
+  } catch (e) {
+    console.error("Coral CLI check failed:", e);
+    hasCoralCli = false;
+  }
+  return hasCoralCli;
+}
+
 export class CoralService {
   async executeQuery(query: string, timeoutMs = 4500): Promise<SqlResult> {
     const safeQuery = assertSafeSql(query);
@@ -15,6 +61,18 @@ export class CoralService {
       if (env.CORAL_SQL_ENDPOINT) {
         return this.executeRemoteCoral(safeQuery, timeoutMs);
       }
+      
+      // Smart query routing: Route to Coral CLI if querying virtual Coral data (e.g. github., slack., etc.),
+      // otherwise fallback to the local SQLite database.
+      const coralPrefixes = ["github.", "slack.", "pagerduty.", "datadog.", "sentry.", "linear.", "jira."];
+      const queryLower = safeQuery.toLowerCase();
+      const isCoralQuery = coralPrefixes.some(prefix => queryLower.includes(prefix));
+      
+      const canUseCli = await checkCoralCli();
+      if (canUseCli && isCoralQuery) {
+        return this.executeCoralCli(safeQuery, timeoutMs);
+      }
+      
       return this.executeLocalSql(safeQuery, timeoutMs);
     });
 
@@ -62,15 +120,60 @@ export class CoralService {
   }
 
   async discoverSchema() {
-    const tables = await this.executeQuery("select name from sqlite_master where type = 'table' order by name");
-    const schema = await Promise.all(
+    // 1. Get local SQLite schema
+    const tables = await this.executeLocalSql("select name from sqlite_master where type = 'table' order by name", 1000);
+    const sqliteSchema = await Promise.all(
       tables.rows.map(async (row) => {
         const name = String(row.name);
-        const columns = await this.executeQuery(`select name, type from pragma_table_info('${name}')`);
+        const columns = await this.executeLocalSql(`select name, type from pragma_table_info('${name}')`, 1000);
         return { name, columns: columns.rows };
       })
     );
-    return schema;
+
+    // 2. If Coral CLI is active, query core virtual tables from Coral
+    const hasCli = await checkCoralCli();
+    if (hasCli) {
+      try {
+        const virtualTables = [
+          "github.commits",
+          "github.issues",
+          "github.pulls",
+          "github.repos",
+          "slack.channels",
+          "slack.messages",
+          "slack.users",
+          "pagerduty.incidents",
+          "sentry.issues"
+        ];
+        const coralSchemaResults = await Promise.all(
+          virtualTables.map(async (vTable) => {
+            try {
+              const [schema, name] = vTable.split(".");
+              const colResult = await this.executeCoralCli(
+                `select column_name, data_type from information_schema.columns where table_schema = '${schema}' and table_name = '${name}'`,
+                2500
+              );
+              if (!colResult.rows || colResult.rows.length === 0) return null;
+              const columns = colResult.rows.map((row: any) => ({
+                name: String(row.column_name),
+                type: String(row.data_type)
+              }));
+              return { name: vTable, columns };
+            } catch {
+              return null; // Skip if source is not added/configured in Coral
+            }
+          })
+        );
+        const coralSchema = coralSchemaResults.filter((item): item is { name: string; columns: { name: string; type: string }[] } => 
+          item !== null && item.columns.length > 0
+        );
+        return [...sqliteSchema, ...coralSchema];
+      } catch (error) {
+        console.error("Failed to fetch Coral virtual schema:", error);
+      }
+    }
+
+    return sqliteSchema;
   }
 
   async checkSourceHealth(): Promise<SourceHealth[]> {
@@ -110,6 +213,31 @@ export class CoralService {
       });
       if (!response.ok) throw new Error(`Coral query failed: ${response.status}`);
       return (await response.json()) as Omit<SqlResult, "durationMs" | "cached">;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private async executeCoralCli(query: string, timeoutMs: number): Promise<Omit<SqlResult, "durationMs" | "cached">> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      // Pass the query to coral sql using execFileAsync
+      const { stdout } = await execFileAsync(
+        CORAL_PATH,
+        ["sql", "--format", "json", query],
+        { signal: controller.signal }
+      );
+      const rawRows = JSON.parse(stdout);
+      const rows = Array.isArray(rawRows) ? rawRows : [];
+      // Infer columns from the first row's keys, if available
+      const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+      return { columns, rows };
+    } catch (error) {
+      if ((error as any).name === "AbortError") {
+         throw new Error("SQL query timed out (CLI)");
+      }
+      throw new Error(`Coral CLI failed: ${(error as any).stderr || (error as Error).message}`);
     } finally {
       clearTimeout(timeout);
     }

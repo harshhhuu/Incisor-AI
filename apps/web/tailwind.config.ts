@@ -6,19 +6,19 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        background: "#05070d",
-        panel: "rgba(15, 20, 32, 0.72)",
-        border: "rgba(148, 163, 184, 0.16)",
-        accent: "#5eead4",
-        violet: "#8b5cf6",
-        danger: "#fb7185"
+        background: "#fcf9f2",
+        panel: "rgba(255, 255, 255, 0.65)",
+        border: "rgba(0, 0, 0, 0.08)",
+        accent: "#a3d9a5",
+        violet: "#d4bbee",
+        danger: "#f8a9a9"
       },
       fontFamily: {
         sans: ["Inter", "ui-sans-serif", "system-ui", "sans-serif"]
       },
       boxShadow: {
-        glow: "0 0 48px rgba(94,234,212,0.18)",
-        panel: "0 24px 80px rgba(0,0,0,0.36)"
+        glow: "0 0 48px rgba(163, 217, 165, 0.4)",
+        panel: "0 12px 40px rgba(0,0,0,0.06)"
       }
     }
   },

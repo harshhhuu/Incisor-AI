@@ -11,13 +11,14 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en">
       <body className="font-sans antialiased">
         <QueryProvider>
           <AppChrome>{children}</AppChrome>
-          <Toaster richColors theme="dark" position="top-right" />
+          <Toaster richColors theme="light" position="top-right" />
         </QueryProvider>
       </body>
     </html>
   );
 }
+
