@@ -22,7 +22,7 @@ export const api = {
     card?: { type: string; props: Record<string, unknown> };
   }>("/api/chat", { method: "POST", body: JSON.stringify({ message }) }),
   declareIncident: (payload: { incidentId: string; title: string; severity: string; rcaSummary?: string }) =>
-    json<{ success: boolean; channelName: string; message: string; actions: Array<{ type: string; [key: string]: unknown }> }>(
+    json<{ success: boolean; channelName: string; channelId?: string; url?: string; message: string; actions: Array<{ type: string; [key: string]: unknown }> }>(
       "/api/actions/declare-incident",
       { method: "POST", body: JSON.stringify(payload) }
     ),

@@ -22,7 +22,7 @@ function getCoralExePath(): string {
     path.resolve(__dirname, "../../../../coral.exe"),
     path.resolve(process.cwd(), "coral.exe"),
     path.resolve(process.cwd(), "../../coral.exe"),
-    "d:\\NMIMS - MCA\\Coral Hackathon\\IncisorAI\\coral.exe"
+    "c:\\Sid\\Coral\\Incisor-AI\\coral.exe"
   ];
 
   for (const candidate of candidates) {
@@ -53,11 +53,12 @@ async function checkCoralCli(): Promise<boolean> {
 }
 
 export class CoralService {
-  async executeQuery(query: string, timeoutMs = 4500): Promise<SqlResult> {
+  async executeQuery(query: string, timeoutMs = 4500, bypassCache = false): Promise<SqlResult> {
     const safeQuery = assertSafeSql(query);
     const key = `sql:${safeQuery}`;
     const started = performance.now();
-    const result = await cache.dedupe(key, 30_000, async () => {
+    const cacheTtl = bypassCache ? 0 : 30_000;
+    const result = await cache.dedupe(key, cacheTtl, async () => {
       if (env.CORAL_SQL_ENDPOINT) {
         return this.executeRemoteCoral(safeQuery, timeoutMs);
       }
@@ -100,7 +101,9 @@ export class CoralService {
 
   async listIncidents(): Promise<Incident[]> {
     const result = await this.executeQuery(
-      "select id, title, service, severity, status, first_seen as firstSeen, last_seen as lastSeen, occurrences, owner, fingerprint from incidents order by last_seen desc"
+      "select id, title, service, severity, status, first_seen as firstSeen, last_seen as lastSeen, occurrences, owner, fingerprint from incidents where datetime(last_seen) > datetime('now', '-2 hours') or status in ('open', 'investigating') order by last_seen desc",
+      4500,
+      true
     );
     return result.rows as Incident[];
   }

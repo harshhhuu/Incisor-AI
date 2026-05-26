@@ -1,11 +1,61 @@
 import type { CorrelationData } from "@incisor/types";
+import Anthropic from "@anthropic-ai/sdk";
+import { env } from "../../config/env.js";
 
 export class ClaudeService {
   /**
-   * Generates a dynamic Root Cause Analysis (RCA) report locally.
-   * Completely offline, lightweight, and zero-cost.
+   * Generates a dynamic Root Cause Analysis (RCA) report.
+   * Connects to Claude Sonnet if ANTHROPIC_API_KEY is available,
+   * otherwise falls back to a high-quality local offline generator.
    */
   async *generateRca(correlationData: CorrelationData): AsyncGenerator<string> {
+    const apiKey = env.ANTHROPIC_API_KEY;
+    if (apiKey && apiKey !== "mock" && !apiKey.startsWith("mock_")) {
+      try {
+        const anthropic = new Anthropic({ apiKey });
+        const stream = await anthropic.messages.create({
+          model: "claude-3-5-sonnet-20241022",
+          max_tokens: 1500,
+          temperature: 0.15,
+          system: "You are IncisorAI, an expert Site Reliability Engineer (SRE). Analyze the correlation data and output a premium, highly structured markdown root cause analysis (RCA) report. Be concise, technical, and precise. Use the format requested by the SRE team.",
+          messages: [
+            {
+              role: "user",
+              content: `Analyze this incident correlation data and generate a detailed SRE RCA report:
+              
+              Incident: ${JSON.stringify(correlationData.incident)}
+              Commits: ${JSON.stringify(correlationData.commits)}
+              Alerts: ${JSON.stringify(correlationData.alerts)}
+              Slack: ${JSON.stringify(correlationData.slack)}
+              Metrics: ${JSON.stringify(correlationData.metrics)}
+              Confidence Score: ${correlationData.confidenceScore}
+              
+              Return a structured markdown response with:
+              1. Executive Summary (include status, occurrences, and overall verdict)
+              2. Timeline (precise chronological order of detections and alerts)
+              3. Likely Root Cause (hypothesis backed by metric signals and commit risks)
+              4. Impacted Systems
+              5. Suspected Commits (with risk scores and rationale)
+              6. Remediation Suggestions (immediate actions and long-term preventions)
+              
+              Do not include conversational filler. Start directly with markdown headers.`
+            }
+          ],
+          stream: true
+        });
+
+        for await (const chunk of stream) {
+          if (chunk.type === "content_block_delta" && chunk.delta && "text" in chunk.delta) {
+            yield chunk.delta.text;
+          }
+        }
+        return;
+      } catch (error) {
+        console.error("[ClaudeService] Real Anthropic generation failed, falling back to local offline RCA:", error);
+      }
+    }
+
+    // Offline / Mock fallback
     yield this.localRca(correlationData);
   }
 

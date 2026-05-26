@@ -6,7 +6,7 @@ import ReactMarkdown from "react-markdown";
 import {
   Send, Bot, User, Siren, AlertTriangle, Shield, Activity, Database,
   Hash, BrainCircuit, CheckCircle2, XCircle, Loader2, ChevronRight, Zap,
-  GitPullRequestDraft, Undo2
+  GitPullRequestDraft, Undo2, ArrowUpRight, ExternalLink
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -281,7 +281,7 @@ function GenerativeCard({ card, onAction }: { card: CardPayload; onAction: (prom
 
 function WarRoomActionCard({ props }: { props: Record<string, unknown> }) {
   const [executing, setExecuting] = useState(false);
-  const [result, setResult] = useState<{ channelName: string; message: string } | null>(null);
+  const [result, setResult] = useState<{ channelName: string; message: string; url?: string } | null>(null);
 
   const incidentId = String(props.incidentId ?? "");
   const title = String(props.title ?? "");
@@ -298,7 +298,7 @@ function WarRoomActionCard({ props }: { props: Record<string, unknown> }) {
         severity,
         rcaSummary: `Auto-generated incident declaration for: ${title}`
       });
-      setResult({ channelName: response.channelName, message: response.message });
+      setResult({ channelName: response.channelName, message: response.message, url: (response as any).url });
       toast.success("Incident declared successfully!");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to declare incident");
@@ -345,6 +345,18 @@ function WarRoomActionCard({ props }: { props: Record<string, unknown> }) {
             <code className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800 font-mono text-[11px]">{result.channelName}</code>
           </div>
           <p className="mt-1.5 text-xs text-slate-500">{result.message}</p>
+          {result.url && (
+            <a
+              href={result.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-emerald-200/40 transition hover:from-emerald-600 hover:to-teal-700 hover:shadow-emerald-300/50"
+            >
+              <Hash className="h-4 w-4" />
+              Open Slack Channel
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </a>
+          )}
         </motion.div>
       ) : (
         <button
@@ -353,7 +365,15 @@ function WarRoomActionCard({ props }: { props: Record<string, unknown> }) {
           className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700 disabled:opacity-60"
         >
           {executing ? (
-            <><Loader2 className="h-4 w-4 animate-spin" /> Declaring...</>
+            <>
+              <motion.div
+                animate={{ rotate: 360 }}
+                transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+              >
+                <Loader2 className="h-4 w-4" />
+              </motion.div>
+              <span>Creating Slack channel...</span>
+            </>
           ) : (
             <><Siren className="h-4 w-4" /> Declare Incident & Create Slack Channel</>
           )}
@@ -775,8 +795,9 @@ function RevertCommitCard({ props }: { props: Record<string, unknown> }) {
       {/* Action */}
       {result ? (
         <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ type: "spring", bounce: 0.3 }}
           className="mt-4 rounded-lg border border-emerald-200/60 bg-emerald-50/60 p-3"
         >
           <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
@@ -790,6 +811,18 @@ function RevertCommitCard({ props }: { props: Record<string, unknown> }) {
             </div>
             <p className="text-slate-500">{result.message}</p>
           </div>
+          {result.url && (
+            <a
+              href={result.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-violet-500 to-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-200/40 transition hover:from-violet-600 hover:to-indigo-700 hover:shadow-violet-300/50"
+            >
+              <GitPullRequestDraft className="h-4 w-4" />
+              View Pull Request #{result.prNumber}
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
         </motion.div>
       ) : (
         <button
@@ -798,7 +831,15 @@ function RevertCommitCard({ props }: { props: Record<string, unknown> }) {
           className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-amber-600 to-rose-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:from-amber-700 hover:to-rose-700 disabled:opacity-60"
         >
           {executing ? (
-            <><Loader2 className="h-4 w-4 animate-spin" /> Reverting...</>
+            <>
+              <motion.div
+                animate={{ rotate: 360 }}
+                transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+              >
+                <Loader2 className="h-4 w-4" />
+              </motion.div>
+              <span>Creating revert PR on GitHub...</span>
+            </>
           ) : (
             <><Undo2 className="h-4 w-4" /> Auto-Revert Commit {sha.slice(0, 7)}</>
           )}

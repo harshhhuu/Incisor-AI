@@ -6,7 +6,7 @@ tables:
   - name: builds
     description: "Buildkite pipeline builds"
     source:
-      location: "file:///d:/NMIMS - MCA/Coral Hackathon/IncisorAI/packages/shared/"
+      location: "file:///c:/Sid/Coral/Incisor-AI/packages/shared/"
     columns:
       - name: id
         type: Utf8

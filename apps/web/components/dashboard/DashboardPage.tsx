@@ -25,7 +25,7 @@ export function DashboardPage() {
       latencyRef.current = [...latencyRef.current.slice(-19), elapsed]; // keep last 20
       return result;
     },
-    refetchInterval: 25_000
+    refetchInterval: 10_000
   });
 
   const { data: widgets = [], refetch: refetchWidgets } = useQuery({
@@ -123,7 +123,7 @@ export function DashboardPage() {
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-lg font-semibold text-slate-800">Incident stream</h2>
-              <p className="text-sm text-slate-500">Auto-refreshing every 25 seconds</p>
+              <p className="text-sm text-slate-500">Auto-refreshing every 10 seconds</p>
             </div>
             <label className="flex items-center gap-2 rounded-md border border-slate-200 bg-white/60 px-3 py-2 text-sm text-slate-600">
               <Search className="h-4 w-4 text-slate-400" />
