@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, Database, LayoutDashboard, Sparkles } from "lucide-react";
+import { Activity, Database, LayoutDashboard, MessageCircle, Sparkles } from "lucide-react";
 import { cn } from "@incisor/ui";
 
 const nav = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/chat", label: "Agent", icon: MessageCircle },
   { href: "/sql", label: "SQL", icon: Database }
 ];
 

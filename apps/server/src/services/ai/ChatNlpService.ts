@@ -1,0 +1,369 @@
+import type { CorrelationData, Incident, SourceHealth } from "@incisor/types";
+import { coralService } from "../coral/CoralService.js";
+import { claudeService } from "./ClaudeService.js";
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+export type CardType = "war-room" | "query-result" | "status" | "source-health" | "rca" | "proactive-revert";
+
+export type ChatCard = {
+  type: CardType;
+  props: Record<string, unknown>;
+};
+
+export type ChatResponse = {
+  text: string;
+  card?: ChatCard;
+};
+
+type Intent = "war-room" | "query" | "status" | "rca" | "source-health" | "anomalies" | "general";
+
+// ─── Intent Scoring Rules ────────────────────────────────────────────────────
+
+const intentRules: { intent: Intent; keywords: string[]; boost: number }[] = [
+  {
+    intent: "anomalies",
+    keywords: ["anomaly", "anomalies", "watcher", "bad deploy", "bad-deploy", "suspect", "correlate", "scan", "revert"],
+    boost: 14
+  },
+  {
+    intent: "war-room",
+    keywords: ["critical", "war room", "warroom", "declare incident", "escalate", "page team", "outage", "sev1", "sev-1", "p0", "emergency"],
+    boost: 12
+  },
+  {
+    intent: "rca",
+    keywords: ["root cause", "rca", "why did", "explain", "what caused", "post-mortem", "postmortem", "analyze"],
+    boost: 10
+  },
+  {
+    intent: "source-health",
+    keywords: ["source health", "sources", "connections", "integrations", "coral status", "is coral", "health check"],
+    boost: 10
+  },
+  {
+    intent: "status",
+    keywords: ["status", "overview", "how many", "summary", "how is", "is everything", "dashboard", "incident count"],
+    boost: 8
+  },
+  {
+    intent: "query",
+    keywords: ["show me", "list", "find", "what are", "get", "select", "fetch", "query", "search for", "look up", "commits", "alerts", "metrics"],
+    boost: 6
+  }
+];
+
+// ─── Service ─────────────────────────────────────────────────────────────────
+
+export class ChatNlpService {
+
+  /**
+   * Primary entry point: classifies intent and dispatches to the appropriate handler.
+   */
+  async process(message: string): Promise<ChatResponse> {
+    const intent = this.classifyIntent(message);
+    console.log(`[ChatNLP] "${message.slice(0, 60)}..." → intent: ${intent}`);
+
+    switch (intent) {
+      case "anomalies":
+        return this.handleAnomalies();
+      case "war-room":
+        return this.handleWarRoom(message);
+      case "query":
+        return this.handleQuery(message);
+      case "status":
+        return this.handleStatus();
+      case "rca":
+        return this.handleRca(message);
+      case "source-health":
+        return this.handleSourceHealth();
+      default:
+        return this.handleGeneral(message);
+    }
+  }
+
+  // ─── Intent Classifier ───────────────────────────────────────────────────
+
+  private classifyIntent(message: string): Intent {
+    const lower = message.toLowerCase();
+    let bestIntent: Intent = "general";
+    let bestScore = 0;
+
+    for (const rule of intentRules) {
+      let score = 0;
+      for (const keyword of rule.keywords) {
+        if (lower.includes(keyword)) {
+          score += rule.boost;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestIntent = rule.intent;
+      }
+    }
+
+    return bestIntent;
+  }
+
+  // ─── Intent Handlers ─────────────────────────────────────────────────────
+
+  private async handleWarRoom(message: string): Promise<ChatResponse> {
+    // Extract incident context from the message
+    const incidents = await coralService.listIncidents();
+    const criticalIncidents = incidents.filter((i) => i.severity === "critical");
+
+    // Try to match a specific incident from the message
+    const lower = message.toLowerCase();
+    let targetIncident: Incident | undefined = incidents.find((i) =>
+      lower.includes(i.service.toLowerCase()) || lower.includes(i.title.toLowerCase().split(" ")[0]!)
+    );
+
+    // Default to the most recent critical incident
+    if (!targetIncident && criticalIncidents.length > 0) {
+      targetIncident = criticalIncidents[0];
+    }
+    if (!targetIncident) {
+      targetIncident = incidents[0];
+    }
+
+    const severity = targetIncident?.severity ?? "high";
+    const title = targetIncident?.title ?? "Production Incident";
+    const service = targetIncident?.service ?? "unknown-service";
+    const occurrences = targetIncident?.occurrences ?? 0;
+
+    return {
+      text: `🚨 **War room initiated.** I've identified a ${severity} incident in \`${service}\` with ${occurrences.toLocaleString()} occurrences. Ready to declare an incident channel and notify the team.`,
+      card: {
+        type: "war-room",
+        props: {
+          incidentId: targetIncident?.id ?? "unknown",
+          title,
+          severity,
+          service,
+          occurrences,
+          status: targetIncident?.status ?? "open"
+        }
+      }
+    };
+  }
+
+  private async handleQuery(message: string): Promise<ChatResponse> {
+    try {
+      const schema = await coralService.discoverSchema();
+      const sql = await claudeService.generateSql(message, schema);
+
+      // ─── QA TRACE: NLP COMPILATION ───
+      console.log(`\n${"━".repeat(60)}`);
+      console.log(`[QA Trace] 🧠 NLP Engine Compilation`);
+      console.log(`[QA Trace] User Prompt: "${message}"`);
+      console.log(`[QA Trace] Generated SQL: ${sql}`);
+      console.log(`[QA Trace] Schema Tables: ${schema.map(t => t.name).join(", ")}`);
+      console.log(`[QA Trace] Executing against Coral MCP...`);
+      console.log(`${"━".repeat(60)}`);
+      // ─────────────────────────────────
+
+      const result = await coralService.executeQuery(sql, 5000);
+
+      return {
+        text: `📊 Found **${result.rows.length} result(s)** in ${result.durationMs}ms. ${result.cached ? "(cached)" : "(fresh)"}`,
+        card: {
+          type: "query-result",
+          props: {
+            query: sql,
+            columns: result.columns.slice(0, 6),
+            rows: result.rows.slice(0, 8),
+            totalRows: result.rows.length,
+            durationMs: result.durationMs,
+            cached: result.cached
+          }
+        }
+      };
+    } catch (error) {
+      return {
+        text: `❌ Query failed: ${error instanceof Error ? error.message : "Unknown error"}. Try rephrasing your question.`
+      };
+    }
+  }
+
+  private async handleStatus(): Promise<ChatResponse> {
+    const incidents = await coralService.listIncidents();
+    const bySeverity = {
+      critical: incidents.filter((i) => i.severity === "critical").length,
+      high: incidents.filter((i) => i.severity === "high").length,
+      medium: incidents.filter((i) => i.severity === "medium").length,
+      low: incidents.filter((i) => i.severity === "low").length
+    };
+    const byStatus = {
+      open: incidents.filter((i) => i.status === "open").length,
+      investigating: incidents.filter((i) => i.status === "investigating").length,
+      mitigated: incidents.filter((i) => i.status === "mitigated").length,
+      resolved: incidents.filter((i) => i.status === "resolved").length
+    };
+    const totalOccurrences = incidents.reduce((sum, i) => sum + i.occurrences, 0);
+
+    return {
+      text: `📋 **${incidents.length} active incidents** with ${totalOccurrences.toLocaleString()} total occurrences. ${bySeverity.critical} critical, ${bySeverity.high} high.`,
+      card: {
+        type: "status",
+        props: { bySeverity, byStatus, total: incidents.length, totalOccurrences }
+      }
+    };
+  }
+
+  private async handleRca(message: string): Promise<ChatResponse> {
+    const incidents = await coralService.listIncidents();
+    const lower = message.toLowerCase();
+
+    // Try to find a specific incident mentioned
+    let target = incidents.find((i) =>
+      lower.includes(i.service.toLowerCase()) || lower.includes(i.title.toLowerCase().split(" ")[0]!)
+    );
+    if (!target) target = incidents[0];
+    if (!target) return { text: "No incidents found to analyze." };
+
+    const correlation = await coralService.correlateIncident(target.id);
+    let rca = "";
+    for await (const chunk of claudeService.generateRca(correlation)) {
+      rca += chunk;
+    }
+
+    return {
+      text: `🧠 Generated root cause analysis for **${target.title}** (confidence: ${Math.round(correlation.confidenceScore * 100)}%).`,
+      card: {
+        type: "rca",
+        props: {
+          incidentId: target.id,
+          title: target.title,
+          severity: target.severity,
+          confidence: Math.round(correlation.confidenceScore * 100),
+          markdown: rca
+        }
+      }
+    };
+  }
+
+  private async handleSourceHealth(): Promise<ChatResponse> {
+    const sources = await coralService.checkSourceHealth();
+    const healthy = sources.filter((s) => s.healthy).length;
+    const unhealthy = sources.filter((s) => !s.healthy).length;
+
+    return {
+      text: `🔌 **${healthy}/${sources.length} sources online.** ${unhealthy > 0 ? `⚠️ ${unhealthy} source(s) degraded.` : "All systems operational."}`,
+      card: {
+        type: "source-health",
+        props: {
+          sources: sources.map((s) => ({
+            name: s.source,
+            healthy: s.healthy,
+            latencyMs: s.latencyMs,
+            message: s.message
+          }))
+        }
+      }
+    };
+  }
+
+  private async handleAnomalies(): Promise<ChatResponse> {
+    try {
+      const correlationSql = `
+        SELECT 
+          i.id as incident_id,
+          i.title as incident_title,
+          i.service,
+          i.severity,
+          i.occurrences,
+          c.sha,
+          c.message as commit_message,
+          c.author,
+          c.repo,
+          c.deployed_at,
+          c.risk_score,
+          a.source as alert_source,
+          a.title as alert_title,
+          a.severity as alert_severity,
+          a.timestamp as alert_timestamp
+        FROM commits c
+        JOIN incidents i ON c.incident_id = i.id
+        JOIN alerts a ON a.incident_id = i.id
+        WHERE i.severity IN ('critical', 'high')
+          AND c.risk_score > 0.7
+          AND i.status IN ('open', 'investigating')
+        ORDER BY c.risk_score DESC
+        LIMIT 5
+      `;
+
+      const result = await coralService.executeQuery(correlationSql, 5000);
+
+      if (!result.rows || result.rows.length === 0) {
+        return {
+          text: `🔍 **Anomaly Scan Complete:** No high-risk deployments or active critical alert correlations were found in your environments. All systems are stable!`
+        };
+      }
+
+      const topRow = result.rows[0];
+      if (!topRow) {
+        return {
+          text: `🔍 **Anomaly Scan Complete:** No high-risk deployments or active critical alert correlations were found in your environments. All systems are stable!`
+        };
+      }
+      
+      const confidencePercent = Math.round(Number(topRow.risk_score) * 100);
+
+      let text = `🔍 **Anomaly Scan Complete:** I detected **${result.rows.length} high-risk deployment correlation(s)** between recent commits and active critical alerts.\n\n`;
+      text += `🚨 **Primary Threat:** Commit \`${String(topRow.sha).slice(0, 7)}\` by **${topRow.author}** in \`${topRow.repo}\` has a **${confidencePercent}% risk score** and correlates directly with active incident **"${topRow.incident_title}"**.\n\n`;
+
+      if (result.rows.length > 1) {
+        text += `⚠️ **Other Suspicious Deploys Found:**\n`;
+        for (let i = 1; i < result.rows.length; i++) {
+          const row = result.rows[i];
+          if (!row) continue;
+          text += `• \`${String(row.sha).slice(0, 7)}\` in \`${row.repo}\` by ${row.author} (Risk: ${Math.round(Number(row.risk_score) * 100)}%) — correlates with active incident *${row.incident_title}*\n`;
+        }
+      }
+
+      return {
+        text,
+        card: {
+          type: "proactive-revert",
+          props: {
+            incidentId: String(topRow.incident_id),
+            incidentTitle: String(topRow.incident_title),
+            severity: String(topRow.severity),
+            service: String(topRow.service),
+            occurrences: Number(topRow.occurrences),
+            sha: String(topRow.sha),
+            commitMessage: String(topRow.commit_message),
+            author: String(topRow.author),
+            repo: String(topRow.repo),
+            riskScore: Number(topRow.risk_score),
+            alertSource: String(topRow.alert_source),
+            alertTitle: String(topRow.alert_title),
+            confidencePercent
+          }
+        }
+      };
+    } catch (error) {
+      return {
+        text: `❌ Anomaly scan failed: ${error instanceof Error ? error.message : "Unknown error"}`
+      };
+    }
+  }
+
+  private handleGeneral(message: string): ChatResponse {
+    const suggestions = [
+      "Scan for anomalies / bad deploys",
+      "Show me critical incidents",
+      "What's the current status?",
+      "Check source health",
+      "Declare a war room for billing-service",
+      "Run root cause analysis on the latest incident",
+      "List recent GitHub commits"
+    ];
+
+    return {
+      text: `I can help you investigate incidents, run queries, and take actions. Here are some things you can try:\n\n${suggestions.map((s) => `• _"${s}"_`).join("\n")}`,
+    };
+  }
+}
+
+export const chatNlpService = new ChatNlpService();

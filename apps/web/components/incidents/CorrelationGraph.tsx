@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef, useLayoutEffect, useState, useCallback, forwardRef } from "react";
 import { motion } from "framer-motion";
 import { AlertTriangle, GitCommit, MessageSquareText, RadioTower, TrendingUp } from "lucide-react";
 import type { CorrelationData } from "@incisor/types";
@@ -14,22 +15,85 @@ export function CorrelationGraph({ data }: { data: CorrelationData }) {
     { id: "slack", label: "Slack", icon: MessageSquareText, count: data.slack.length, color: "text-amber-600 bg-amber-50 border-amber-200" }
   ];
 
+  const containerRef = useRef<HTMLDivElement>(null);
+  const centerRef = useRef<HTMLDivElement>(null);
+  const nodeRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [lines, setLines] = useState<{ id: string; d: string; side: "left" | "right" }[]>([]);
+
+  const computeLines = useCallback(() => {
+    const container = containerRef.current;
+    const center = centerRef.current;
+    if (!container || !center) return;
+
+    const cRect = container.getBoundingClientRect();
+    const hubRect = center.getBoundingClientRect();
+    const hubCx = hubRect.left + hubRect.width / 2 - cRect.left;
+    const hubCy = hubRect.top + hubRect.height / 2 - cRect.top;
+
+    const newLines: { id: string; d: string; side: "left" | "right" }[] = [];
+
+    sources.forEach((source, i) => {
+      const el = nodeRefs.current[source.id];
+      if (!el) return;
+      const nRect = el.getBoundingClientRect();
+      const side: "left" | "right" = i < 3 ? "left" : "right";
+      // Connect from the inner edge of the icon box to center
+      const nx = side === "left"
+        ? nRect.right - cRect.left
+        : nRect.left - cRect.left;
+      const ny = nRect.top + nRect.height / 2 - cRect.top;
+
+      // Cubic bezier control points — pull 40% toward center horizontally
+      const cpx1 = nx + (hubCx - nx) * 0.4;
+      const cpx2 = hubCx - (hubCx - nx) * 0.3;
+
+      newLines.push({
+        id: source.id,
+        d: `M ${nx},${ny} C ${cpx1},${ny} ${cpx2},${hubCy} ${hubCx},${hubCy}`,
+        side
+      });
+    });
+
+    setLines(newLines);
+  }, [sources]);
+
+  useLayoutEffect(() => {
+    // Compute after initial render
+    const frame = requestAnimationFrame(computeLines);
+
+    // Recompute on resize
+    const observer = new ResizeObserver(computeLines);
+    if (containerRef.current) observer.observe(containerRef.current);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [computeLines]);
+
   return (
     <Panel className="relative flex min-h-[300px] items-center justify-center overflow-hidden py-12">
       {/* Background radial glow */}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-emerald-100/50 via-transparent to-transparent opacity-60" />
 
-      <div className="relative mx-auto flex w-full max-w-3xl items-center justify-between px-8">
+      <div ref={containerRef} className="relative mx-auto flex w-full max-w-3xl items-center justify-between px-8">
         
         {/* Left side sources */}
         <div className="flex flex-col gap-6 z-10">
           {sources.slice(0, 3).map((source, i) => (
-            <Node key={source.id} source={source} delay={i * 0.15 + 0.5} align="left" />
+            <Node
+              key={source.id}
+              source={source}
+              delay={i * 0.15 + 0.5}
+              align="left"
+              ref={(el) => { nodeRefs.current[source.id] = el; }}
+            />
           ))}
         </div>
 
         {/* Center Node (Incident) */}
         <motion.div
+          ref={centerRef}
           initial={{ scale: 0.8, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: "spring", bounce: 0.5 }}
@@ -49,7 +113,13 @@ export function CorrelationGraph({ data }: { data: CorrelationData }) {
         {/* Right side sources */}
         <div className="flex flex-col gap-8 z-10">
           {sources.slice(3).map((source, i) => (
-            <Node key={source.id} source={source} delay={i * 0.15 + 0.9} align="right" />
+            <Node
+              key={source.id}
+              source={source}
+              delay={i * 0.15 + 0.9}
+              align="right"
+              ref={(el) => { nodeRefs.current[source.id] = el; }}
+            />
           ))}
         </div>
         
@@ -57,97 +127,64 @@ export function CorrelationGraph({ data }: { data: CorrelationData }) {
         <svg className="absolute inset-0 h-full w-full pointer-events-none" style={{ zIndex: 0 }}>
            <defs>
               <linearGradient id="line-gradient-left" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#94a3b8" stopOpacity="0.1" />
+                <stop offset="0%" stopColor="#94a3b8" stopOpacity="0.15" />
                 <stop offset="100%" stopColor="#10b981" stopOpacity="0.6" />
               </linearGradient>
               <linearGradient id="line-gradient-right" x1="100%" y1="0%" x2="0%" y2="0%">
-                <stop offset="0%" stopColor="#94a3b8" stopOpacity="0.1" />
+                <stop offset="0%" stopColor="#94a3b8" stopOpacity="0.15" />
                 <stop offset="100%" stopColor="#10b981" stopOpacity="0.6" />
               </linearGradient>
            </defs>
-           <motion.path
-             initial={{ pathLength: 0, opacity: 0 }}
-             animate={{ pathLength: 1, opacity: 1 }}
-             transition={{ duration: 1.5, delay: 0.6, ease: "easeOut" }}
-             d="M 120,60 C 250,60 300,150 400,150"
-             stroke="url(#line-gradient-left)"
-             strokeWidth="2"
-             fill="none"
-             strokeDasharray="4 4"
-           />
-           <motion.path
-             initial={{ pathLength: 0, opacity: 0 }}
-             animate={{ pathLength: 1, opacity: 1 }}
-             transition={{ duration: 1.5, delay: 0.75, ease: "easeOut" }}
-             d="M 120,150 L 400,150"
-             stroke="url(#line-gradient-left)"
-             strokeWidth="2"
-             fill="none"
-             strokeDasharray="4 4"
-           />
-           <motion.path
-             initial={{ pathLength: 0, opacity: 0 }}
-             animate={{ pathLength: 1, opacity: 1 }}
-             transition={{ duration: 1.5, delay: 0.9, ease: "easeOut" }}
-             d="M 120,240 C 250,240 300,150 400,150"
-             stroke="url(#line-gradient-left)"
-             strokeWidth="2"
-             fill="none"
-             strokeDasharray="4 4"
-           />
-           <motion.path
-             initial={{ pathLength: 0, opacity: 0 }}
-             animate={{ pathLength: 1, opacity: 1 }}
-             transition={{ duration: 1.5, delay: 1.05, ease: "easeOut" }}
-             d="M 640,100 C 500,100 480,150 400,150"
-             stroke="url(#line-gradient-right)"
-             strokeWidth="2"
-             fill="none"
-             strokeDasharray="4 4"
-           />
-           <motion.path
-             initial={{ pathLength: 0, opacity: 0 }}
-             animate={{ pathLength: 1, opacity: 1 }}
-             transition={{ duration: 1.5, delay: 1.2, ease: "easeOut" }}
-             d="M 640,200 C 500,200 480,150 400,150"
-             stroke="url(#line-gradient-right)"
-             strokeWidth="2"
-             fill="none"
-             strokeDasharray="4 4"
-           />
+           {lines.map((line, i) => (
+             <motion.path
+               key={line.id}
+               initial={{ pathLength: 0, opacity: 0 }}
+               animate={{ pathLength: 1, opacity: 1 }}
+               transition={{ duration: 1.5, delay: 0.6 + i * 0.15, ease: "easeOut" }}
+               d={line.d}
+               stroke={`url(#line-gradient-${line.side})`}
+               strokeWidth="2"
+               fill="none"
+               strokeDasharray="4 4"
+             />
+           ))}
         </svg>
       </div>
     </Panel>
   );
 }
 
-function Node({ source, delay, align }: { source: any; delay: number; align: "left" | "right" }) {
-  const Icon = source.icon;
-  const hasData = source.count > 0;
-  
-  return (
-    <motion.div
-      initial={{ opacity: 0, x: align === "left" ? -20 : 20 }}
-      animate={{ opacity: 1, x: 0 }}
-      transition={{ duration: 0.5, delay }}
-      className={`relative flex items-center gap-3 \${align === "right" ? "flex-row-reverse" : ""}`}
-    >
-      <div className={`relative flex h-12 w-12 items-center justify-center rounded-xl border \${hasData ? source.color : "bg-white border-slate-200 text-slate-300"}`}>
-        <Icon className="h-5 w-5" />
-        {hasData && (
-          <motion.div 
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            transition={{ delay: delay + 0.3, type: "spring" }}
-            className="absolute -right-2 -top-2 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-slate-800 px-1.5 text-[10px] font-bold text-white ring-2 ring-white"
-          >
-            {source.count}
-          </motion.div>
-        )}
-      </div>
-      <div className={`text-sm font-medium \${hasData ? "text-slate-700" : "text-slate-400"}`}>
-        {source.label}
-      </div>
-    </motion.div>
-  );
-}
+
+const Node = forwardRef<HTMLDivElement, { source: any; delay: number; align: "left" | "right" }>(
+  function Node({ source, delay, align }, ref) {
+    const Icon = source.icon;
+    const hasData = source.count > 0;
+
+    return (
+      <motion.div
+        ref={ref}
+        initial={{ opacity: 0, x: align === "left" ? -20 : 20 }}
+        animate={{ opacity: 1, x: 0 }}
+        transition={{ duration: 0.5, delay }}
+        className={`relative flex items-center gap-3 ${align === "right" ? "flex-row-reverse" : ""}`}
+      >
+        <div className={`relative flex h-12 w-12 items-center justify-center rounded-xl border ${hasData ? source.color : "bg-white border-slate-200 text-slate-300"}`}>
+          <Icon className="h-5 w-5" />
+          {hasData && (
+            <motion.div 
+              initial={{ scale: 0 }}
+              animate={{ scale: 1 }}
+              transition={{ delay: delay + 0.3, type: "spring" }}
+              className="absolute -right-2 -top-2 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-slate-800 px-1.5 text-[10px] font-bold text-white ring-2 ring-white"
+            >
+              {source.count}
+            </motion.div>
+          )}
+        </div>
+        <div className={`text-sm font-medium ${hasData ? "text-slate-700" : "text-slate-400"}`}>
+          {source.label}
+        </div>
+      </motion.div>
+    );
+  }
+);

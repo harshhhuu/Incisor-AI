@@ -64,7 +64,7 @@ export class CoralService {
       
       // Smart query routing: Route to Coral CLI if querying virtual Coral data (e.g. github., slack., etc.),
       // otherwise fallback to the local SQLite database.
-      const coralPrefixes = ["github.", "slack.", "pagerduty.", "datadog.", "sentry.", "linear.", "jira."];
+      const coralPrefixes = ["github.", "slack.", "pagerduty.", "datadog.", "sentry.", "linear.", "jira.", "buildkite."];
       const queryLower = safeQuery.toLowerCase();
       const isCoralQuery = coralPrefixes.some(prefix => queryLower.includes(prefix));
       
@@ -76,9 +76,24 @@ export class CoralService {
       return this.executeLocalSql(safeQuery, timeoutMs);
     });
 
+    const durationMs = Math.round(performance.now() - started);
+
+    // ─── QA TRACE: CORAL EXECUTION ───
+    console.log(`\n${"━".repeat(60)}`);
+    console.log(`[QA Trace] ⚡ Coral Query Execution`);
+    console.log(`[QA Trace] Query: ${safeQuery}`);
+    console.log(`[QA Trace] Route: ${env.CORAL_SQL_ENDPOINT ? "Remote Coral" : "Local CLI / SQLite"}`);
+    console.log(`[QA Trace] Result: ${result.value.rows.length} live rows returned.`);
+    console.log(`[QA Trace] Latency: ${durationMs}ms | Cached: ${result.cached}`);
+    if (result.value.rows[0]) {
+      console.log(`[QA Trace] Sample Row:`, JSON.stringify(result.value.rows[0]).substring(0, 120) + "...");
+    }
+    console.log(`${"━".repeat(60)}`);
+    // ─────────────────────────────────
+
     return {
       ...result.value,
-      durationMs: Math.round(performance.now() - started),
+      durationMs,
       cached: result.cached
     };
   }
@@ -119,14 +134,20 @@ export class CoralService {
     };
   }
 
-  async discoverSchema() {
+  async discoverSchema(): Promise<Array<{ name: string; columns: Array<{ name: string; type: string }> }>> {
     // 1. Get local SQLite schema
     const tables = await this.executeLocalSql("select name from sqlite_master where type = 'table' order by name", 1000);
     const sqliteSchema = await Promise.all(
       tables.rows.map(async (row) => {
         const name = String(row.name);
         const columns = await this.executeLocalSql(`select name, type from pragma_table_info('${name}')`, 1000);
-        return { name, columns: columns.rows };
+        return {
+          name,
+          columns: columns.rows.map((c: any) => ({
+            name: String(c.name),
+            type: String(c.type)
+          }))
+        };
       })
     );
 
@@ -143,7 +164,8 @@ export class CoralService {
           "slack.messages",
           "slack.users",
           "pagerduty.incidents",
-          "sentry.issues"
+          "sentry.issues",
+          "buildkite.builds"
         ];
         const coralSchemaResults = await Promise.all(
           virtualTables.map(async (vTable) => {

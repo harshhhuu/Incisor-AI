@@ -7,7 +7,8 @@ export async function bootstrapDatabase() {
       `create table if not exists commits (sha text primary key, incident_id text not null, message text not null, author text not null, repo text not null, deployed_at text not null, risk_score real not null, url text not null)`,
       `create table if not exists alerts (id text primary key, incident_id text not null, source text not null, title text not null, severity text not null, timestamp text not null, status text not null)`,
       `create table if not exists slack_messages (id text primary key, incident_id text not null, channel text not null, author text not null, text text not null, timestamp text not null, sentiment text not null)`,
-      `create table if not exists metric_anomalies (id text primary key, incident_id text not null, metric text not null, service text not null, baseline real not null, observed real not null, unit text not null, timestamp text not null)`
+      `create table if not exists metric_anomalies (id text primary key, incident_id text not null, metric text not null, service text not null, baseline real not null, observed real not null, unit text not null, timestamp text not null)`,
+      `create table if not exists pinned_widgets (id text primary key, title text not null, query text not null, chart_type text not null default 'bar', created_at text not null)`
     ],
     "write"
   );

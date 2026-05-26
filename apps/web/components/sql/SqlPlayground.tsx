@@ -135,12 +135,38 @@ export function SqlPlayground() {
             <h2 className="text-lg font-semibold text-slate-800">Results</h2>
             {mutation.data && <span className="text-xs text-slate-500">{mutation.data.rows.length} rows • {mutation.data.durationMs}ms {mutation.data.cached ? "cached" : "fresh"}</span>}
           </div>
-          {mutation.data && (
-            <div className="mb-4 text-xs flex items-center gap-2 bg-emerald-50 text-emerald-800 border border-emerald-100/60 rounded-md px-3 py-2">
-              <span className="font-semibold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wider">Tip</span>
-              <span>Click any row to expand its full collection of fields and search/filter specific columns.</span>
+
+          {/* Column Overview Strip — shows all available columns at a glance */}
+          {mutation.data && allColumns.length > 0 && (
+            <div className="mb-4 rounded-lg border border-slate-200/60 bg-slate-50/40 px-4 py-3">
+              <div className="mb-2 flex items-center gap-2">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Available Columns</span>
+                <span className="text-[10px] text-slate-400">({allColumns.length})</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {allColumns.map((col, i) => (
+                  <span
+                    key={col}
+                    className={`inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-wide transition-colors ${
+                      i < visibleColumns.length
+                        ? "bg-emerald-100/80 text-emerald-800 border border-emerald-200/60"
+                        : "bg-slate-100 text-slate-500 border border-slate-200/40"
+                    }`}
+                  >
+                    {col}
+                  </span>
+                ))}
+              </div>
+              {hasHiddenColumns && (
+                <p className="mt-2 text-[10px] text-slate-400 flex items-center gap-1.5">
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="text-emerald-600 font-semibold">{visibleColumns.length} columns</span> shown in table •
+                  Click any row to view all <span className="font-semibold text-slate-600">{allColumns.length} fields</span> with search
+                </p>
+              )}
             </div>
           )}
+
           <div className="overflow-auto rounded-lg border border-slate-200">
             {mutation.data ? (
               <table className="w-full text-left text-sm">
@@ -149,11 +175,9 @@ export function SqlPlayground() {
                     {visibleColumns.map((column) => (
                       <th key={column} className="whitespace-nowrap px-4 py-3 font-semibold">{column}</th>
                     ))}
-                    {hasHiddenColumns && (
-                      <th className="whitespace-nowrap px-4 py-3 font-semibold text-right text-emerald-600">
-                        +{allColumns.length - visibleColumns.length} fields
-                      </th>
-                    )}
+                    <th className="whitespace-nowrap px-4 py-3 font-semibold text-right text-emerald-600 w-[120px]">
+                      {hasHiddenColumns ? `+${allColumns.length - visibleColumns.length} fields` : "Details"}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -162,9 +186,8 @@ export function SqlPlayground() {
                     return (
                       <Fragment key={index}>
                         <tr
-                          key={index}
                           onClick={() => setExpandedRow(isExpanded ? null : index)}
-                          className={`hover:bg-slate-50/80 cursor-pointer transition-colors ${isExpanded ? "bg-emerald-50/10" : ""
+                          className={`group hover:bg-slate-50/80 cursor-pointer transition-colors ${isExpanded ? "bg-emerald-50/20" : ""
                             }`}
                         >
                           {visibleColumns.map((column) => (
@@ -175,16 +198,20 @@ export function SqlPlayground() {
                               {String(row[column] ?? "")}
                             </td>
                           ))}
-                          {hasHiddenColumns && (
-                            <td className="px-4 py-3.5 text-right text-xs font-semibold text-emerald-600 whitespace-nowrap">
-                              {isExpanded ? "Collapse ▲" : "Expand Details ▼"}
-                            </td>
-                          )}
+                          <td className="px-4 py-3.5 text-right text-xs font-semibold whitespace-nowrap">
+                            <span className={`inline-flex items-center gap-1 transition-colors ${isExpanded ? "text-emerald-700" : "text-slate-400 group-hover:text-emerald-600"}`}>
+                              {isExpanded ? (
+                                <>Collapse <span className="text-[10px]">▲</span></>
+                              ) : (
+                                <>View All <span className="text-[10px]">▼</span></>
+                              )}
+                            </span>
+                          </td>
                         </tr>
                         {isExpanded && (
                           <tr key={`${index}-expanded`} className="bg-slate-50/30">
                             <td
-                              colSpan={visibleColumns.length + (hasHiddenColumns ? 1 : 0)}
+                              colSpan={visibleColumns.length + 1}
                               className="px-6 py-5 border-t border-b border-slate-100"
                             >
                               <div className="flex flex-col gap-4">
@@ -194,10 +221,10 @@ export function SqlPlayground() {
                                   </div>
                                   <input
                                     type="text"
-                                    placeholder="Search fields (e.g. author, url)..."
+                                    placeholder="🔍 Search fields (e.g. author, url)..."
                                     value={fieldFilter}
                                     onChange={(e) => setFieldFilter(e.target.value)}
-                                    onClick={(e) => e.stopPropagation()} // Prevent closing
+                                    onClick={(e) => e.stopPropagation()}
                                     className="w-full sm:w-64 rounded-md border border-slate-200 px-3 py-1.5 text-xs text-slate-800 shadow-sm focus:border-emerald-500 focus:outline-none placeholder:text-slate-400 bg-white"
                                   />
                                 </div>

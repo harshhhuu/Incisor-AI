@@ -54,3 +54,11 @@ export const metricAnomalies = sqliteTable("metric_anomalies", {
   unit: text("unit").notNull(),
   timestamp: text("timestamp").notNull()
 });
+
+export const pinnedWidgets = sqliteTable("pinned_widgets", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  query: text("query").notNull(),
+  chartType: text("chart_type").notNull().default("bar"),
+  createdAt: text("created_at").notNull()
+});
