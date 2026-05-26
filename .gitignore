@@ -11,3 +11,4 @@ coverage
 .DS_Store
 "coral.exe" 
 "*.exe" 
+*.exe 
