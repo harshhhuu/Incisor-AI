@@ -1,9 +1,12 @@
 import { Router } from "express";
 import { chatNlpService } from "../services/ai/ChatNlpService.js";
 import { anomalyWatcher } from "../services/ai/AnomalyWatcherService.js";
+import { kubernetesService } from "../services/k8s/KubernetesService.js";
+import { linearService } from "../services/integrations/LinearService.js";
 import { sqlite } from "../db/client.js";
 import { env } from "../config/env.js";
 import crypto from "crypto";
+import { z } from "zod";
 
 export const chatRouter = Router();
 export const actionsRouter = Router();
@@ -48,7 +51,9 @@ actionsRouter.post("/declare-incident", async (req, res, next) => {
     if (isMock) {
       const timestamp = new Date().toISOString();
       const channelId = `C${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-      const slackUrl = `https://slack.com/app_redirect?channel=${channelId}`;
+      // In mock mode, opening a fake channel ID causes a Slack error page. 
+      // Redirecting without a channel ID just opens the workspace safely for the pitch.
+      const slackUrl = `https://slack.com/app_redirect`;
 
       console.log(`\n${"═".repeat(60)}`);
       console.log(`🚨 INCIDENT DECLARED — WAR ROOM ACTIVATED (MOCK SLACK)`);
@@ -431,5 +436,42 @@ actionsRouter.post("/revert-commit", async (req, res, next) => {
     });
   } catch (error) {
     next(error);
+  }
+});
+
+// ─── POST /api/actions/k8s/restart-pod ───────────────────────────────────────
+actionsRouter.post("/k8s/restart-pod", async (req, res, next) => {
+  try {
+    const { name, namespace } = req.body;
+    if (!name) {
+      res.status(400).json({ error: "Pod name is required" });
+      return;
+    }
+    const result = await kubernetesService.restartPod(name, namespace ?? "default");
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── POST /api/actions/linear/create-ticket ──────────────────────────────────
+actionsRouter.post("/linear/create-ticket", async (req, res, next) => {
+  try {
+    const { title, description } = req.body;
+    if (!title || !description) {
+      res.status(400).json({ error: "title and description are required" });
+      return;
+    }
+
+    const ticket = await linearService.createTicket(title, description);
+
+    res.json({
+      success: true,
+      message: `Ticket ${ticket.identifier} created successfully.`,
+      ticket
+    });
+  } catch (error: any) {
+    console.error("[Linear API] Failed to create ticket:", error);
+    res.status(500).json({ error: error.message });
   }
 });

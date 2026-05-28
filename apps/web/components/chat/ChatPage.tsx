@@ -6,7 +6,7 @@ import ReactMarkdown from "react-markdown";
 import {
   Send, Bot, User, Siren, AlertTriangle, Shield, Activity, Database,
   Hash, BrainCircuit, CheckCircle2, XCircle, Loader2, ChevronRight, Zap,
-  GitPullRequestDraft, Undo2, ArrowUpRight, ExternalLink
+  GitPullRequestDraft, Undo2, ArrowUpRight, ExternalLink, RotateCcw
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -45,6 +45,51 @@ export function ChatPage() {
   const [isLoading, setIsLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  // Load chat history from sessionStorage on mount, but clear if browser was refreshed
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const isReload = window.performance && 
+        (window.performance.getEntriesByType("navigation")[0] as any)?.type === "reload";
+      
+      if (isReload) {
+        sessionStorage.removeItem("incisor_chat_history");
+      } else {
+        const saved = sessionStorage.getItem("incisor_chat_history");
+        if (saved) {
+          try {
+            const parsed = JSON.parse(saved);
+            const messagesWithDates = parsed.map((msg: any) => ({
+              ...msg,
+              timestamp: new Date(msg.timestamp)
+            }));
+            setMessages(messagesWithDates);
+          } catch (e) {
+            console.error("Failed to parse saved chat history", e);
+          }
+        }
+      }
+    }
+  }, []);
+
+  // Save messages to sessionStorage on update
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      if (messages.length > 0) {
+        sessionStorage.setItem("incisor_chat_history", JSON.stringify(messages));
+      } else {
+        sessionStorage.removeItem("incisor_chat_history");
+      }
+    }
+  }, [messages]);
+
+  function clearHistory() {
+    if (typeof window !== "undefined") {
+      sessionStorage.removeItem("incisor_chat_history");
+    }
+    setMessages([]);
+    toast.success("Chat history cleared!");
+  }
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
@@ -92,12 +137,23 @@ export function ChatPage() {
   return (
     <div className="flex h-[calc(100vh-6rem)] flex-col">
       {/* Header */}
-      <header className="shrink-0">
-        <div className="text-sm font-medium uppercase tracking-[0.24em] text-emerald-700">Agentic command interface</div>
-        <h1 className="mt-3 text-4xl font-semibold tracking-tight text-slate-800">Talk to your incident mesh.</h1>
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-          Ask questions, run queries, declare war rooms, and trigger actions — powered by a zero-cost local NLP engine.
-        </p>
+      <header className="shrink-0 flex items-start justify-between">
+        <div>
+          <div className="text-sm font-medium uppercase tracking-[0.24em] text-emerald-700">Agentic command interface</div>
+          <h1 className="mt-3 text-4xl font-semibold tracking-tight text-slate-800">Talk to your incident mesh.</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
+            Ask questions, run queries, declare war rooms, and trigger actions — powered by a zero-cost local NLP engine.
+          </p>
+        </div>
+        {messages.length > 0 && (
+          <button
+            onClick={clearHistory}
+            className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-500 shadow-sm transition hover:bg-slate-50 hover:text-slate-700"
+          >
+            <RotateCcw className="h-3.5 w-3.5 animate-spin-reverse" />
+            Clear Chat
+          </button>
+        )}
       </header>
 
       {/* Chat Area */}
@@ -272,6 +328,14 @@ function GenerativeCard({ card, onAction }: { card: CardPayload; onAction: (prom
       return <RcaCard props={card.props} />;
     case "proactive-revert":
       return <RevertCommitCard props={card.props} />;
+    case "k8s-pod-status":
+      return <K8sPodStatusCard props={card.props} />;
+    case "create-ticket":
+      return <LinearTicketCard props={card.props} />;
+    case "sentry-trace":
+      return <SentryTraceCard props={card.props} />;
+    case "pinecone-memory":
+      return <PineconeMemoryCard props={card.props} />;
     default:
       return null;
   }
@@ -845,6 +909,387 @@ function RevertCommitCard({ props }: { props: Record<string, unknown> }) {
           )}
         </button>
       )}
+    </motion.div>
+  );
+}
+
+// ─── Kubernetes Pod Status Card ──────────────────────────────────────────────
+
+function K8sPodStatusCard({ props }: { props: Record<string, unknown> }) {
+  const pods = (props.pods as Array<{ name: string; namespace: string; status: string; restarts: number; createdAt: string }>) ?? [];
+  const [executingMap, setExecutingMap] = useState<Record<string, boolean>>({});
+
+  async function handleRestart(name: string, namespace: string) {
+    setExecutingMap((prev) => ({ ...prev, [name]: true }));
+    try {
+      await api.restartPod(name, namespace);
+      toast.success(`Pod ${name} restart initiated!`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to restart pod");
+    } finally {
+      setExecutingMap((prev) => ({ ...prev, [name]: false }));
+    }
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      className="w-full rounded-xl border border-sky-200/60 bg-white p-4 shadow-sm"
+    >
+      <div className="flex items-center gap-2 mb-3">
+        <Activity className="h-4 w-4 text-sky-600" />
+        <span className="text-xs font-bold uppercase tracking-wider text-sky-700">Kubernetes Pods</span>
+      </div>
+
+      <div className="space-y-2">
+        {pods.map((pod) => (
+          <div key={pod.name} className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50/40 px-3 py-2.5">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-sm font-medium text-slate-700 truncate max-w-[200px]">{pod.name}</span>
+              <div className="flex items-center gap-2 text-[10px] text-slate-500 font-mono">
+                <span>{pod.namespace}</span>
+                <span>•</span>
+                <span className={pod.status === "Running" ? "text-emerald-600 font-bold" : "text-rose-600 font-bold"}>
+                  {pod.status}
+                </span>
+                <span>•</span>
+                <span className={pod.restarts > 0 ? "text-amber-600" : ""}>{pod.restarts} restarts</span>
+              </div>
+            </div>
+            
+            <button
+              onClick={() => handleRestart(pod.name, pod.namespace)}
+              disabled={executingMap[pod.name]}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-50"
+            >
+              {executingMap[pod.name] ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />
+              ) : (
+                <Undo2 className="h-3.5 w-3.5 text-sky-600" />
+              )}
+              Restart
+            </button>
+          </div>
+        ))}
+      </div>
+    </motion.div>
+  );
+}
+
+// ─── Linear Ticket Card ──────────────────────────────────────────────────────
+
+function LinearTicketCard({ props }: { props: Record<string, unknown> }) {
+  const [executing, setExecuting] = useState(false);
+  const [result, setResult] = useState<{ id: string; url: string; identifier: string } | null>(null);
+
+  const incidentId = String(props.incidentId ?? "");
+  const title = String(props.title ?? "");
+  const description = String(props.description ?? "");
+  const service = String(props.service ?? "");
+  const severity = String(props.severity ?? "high");
+
+  async function handleCreateTicket() {
+    setExecuting(true);
+    try {
+      const response = await api.createLinearTicket(title, description);
+      setResult(response.ticket);
+      toast.success(`Ticket ${response.ticket.identifier} created in Linear!`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to create Linear ticket");
+    } finally {
+      setExecuting(false);
+    }
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      className="w-full rounded-xl border border-indigo-200/60 bg-gradient-to-br from-white to-indigo-50/30 p-5 shadow-sm"
+    >
+      <div className="flex items-center gap-2 mb-3">
+        <div className="flex h-5 w-5 items-center justify-center rounded-md bg-indigo-600 text-white">
+          <Activity className="h-3 w-3" />
+        </div>
+        <span className="text-xs font-bold uppercase tracking-wider text-indigo-700">Linear Ticket Draft</span>
+      </div>
+
+      <div className="mt-3 rounded-lg border border-slate-200/60 bg-white p-3 space-y-2">
+        <div className="text-sm font-semibold text-slate-800">{title}</div>
+        <div className="flex flex-wrap gap-2">
+          <Badge variant={severity as any}>{severity}</Badge>
+          <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+            {service}
+          </span>
+        </div>
+        
+        <div className="mt-3 text-xs text-slate-600 whitespace-pre-wrap rounded bg-slate-50 p-2 font-mono">
+          {description.length > 250 ? description.substring(0, 250) + "..." : description}
+        </div>
+      </div>
+
+      {result ? (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mt-4 rounded-lg border border-emerald-200/60 bg-emerald-50/60 p-3"
+        >
+          <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
+            <CheckCircle2 className="h-4 w-4" />
+            Ticket Created Successfully
+          </div>
+          <div className="mt-2 text-xs text-slate-600">
+            Linear issue <strong>{result.identifier}</strong> is now tracking this incident.
+          </div>
+          <a
+            href={result.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow transition hover:bg-indigo-700"
+          >
+            Open in Linear
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </motion.div>
+      ) : (
+        <button
+          onClick={handleCreateTicket}
+          disabled={executing}
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+        >
+          {executing ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Creating ticket in Linear...</span>
+            </>
+          ) : (
+            <>Create Linear Ticket</>
+          )}
+        </button>
+      )}
+    </motion.div>
+  );
+}
+
+// ─── Sentry Trace Card ───────────────────────────────────────────────────────
+
+function SentryTraceCard({ props }: { props: Record<string, unknown> }) {
+  const issue = props.issue as any;
+  const [selectedFrameIndex, setSelectedFrameIndex] = useState<number>(() => {
+    const frames = issue?.stacktrace || [];
+    const firstInApp = frames.findIndex((f: any) => f.inApp);
+    return firstInApp !== -1 ? firstInApp : 0;
+  });
+
+  if (!issue) return null;
+  const frames = issue.stacktrace || [];
+  const activeFrame = frames[selectedFrameIndex];
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      className="w-full rounded-xl border border-rose-200/60 bg-gradient-to-br from-white via-rose-50/10 to-red-50/10 p-5 shadow-sm"
+    >
+      {/* Header */}
+      <div className="flex items-center gap-2 mb-3">
+        <div className="flex h-5 w-5 items-center justify-center rounded bg-rose-600 text-white font-bold text-[10px]">
+          S
+        </div>
+        <span className="text-xs font-bold uppercase tracking-wider text-rose-700">Sentry Deep Context</span>
+        <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+          {issue.count} events • {issue.userCount} users
+        </span>
+      </div>
+
+      {/* Title & Level */}
+      <div className="space-y-1">
+        <div className="text-sm font-bold text-slate-800 break-all">{issue.title}</div>
+        <div className="flex items-center gap-2">
+          <Badge variant="critical">{issue.level.toUpperCase()}</Badge>
+          <span className="text-[11px] text-slate-500 font-mono">Project: <strong className="text-slate-700">{issue.project}</strong></span>
+        </div>
+      </div>
+
+      {/* Frame Selector */}
+      <div className="mt-4">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1.5">Stack Trace Frames</span>
+        <div className="max-h-[140px] overflow-y-auto rounded-lg border border-slate-100 bg-slate-50/50 p-1 space-y-1">
+          {frames.map((frame: any, idx: number) => (
+            <button
+              key={idx}
+              onClick={() => setSelectedFrameIndex(idx)}
+              className={`w-full text-left rounded-md px-2.5 py-1.5 transition flex flex-col gap-0.5 text-xs ${
+                idx === selectedFrameIndex
+                  ? "bg-slate-800 text-white font-medium shadow-sm"
+                  : "hover:bg-slate-100/80 text-slate-600"
+              }`}
+            >
+              <div className="flex items-center justify-between w-full">
+                <span className="font-mono truncate max-w-[280px]">{frame.filename}</span>
+                {frame.inApp && (
+                  <span className={`text-[9px] font-semibold px-1 rounded ${idx === selectedFrameIndex ? "bg-emerald-500/20 text-emerald-300" : "bg-emerald-50 text-emerald-700"}`}>
+                    in-app
+                  </span>
+                )}
+              </div>
+              <div className={`text-[10px] font-mono ${idx === selectedFrameIndex ? "text-slate-300" : "text-slate-400"}`}>
+                at {frame.functionName}() line {frame.lineNumber}
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Active Code Snippet View */}
+      {activeFrame && (
+        <div className="mt-4">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+            <span>Code Context</span>
+            <span className="font-mono text-slate-500">{activeFrame.filename}:{activeFrame.lineNumber}</span>
+          </div>
+          <div className="rounded-lg border border-slate-900 bg-slate-950 p-4 font-mono text-[11px] text-slate-300 overflow-x-auto shadow-inner">
+            <div className="space-y-0.5 text-left">
+              {/* Pre context */}
+              {activeFrame.preContext.map((line: string, i: number) => {
+                const lineNum = activeFrame.lineNumber - activeFrame.preContext.length + i;
+                return (
+                  <div key={i} className="flex opacity-50">
+                    <span className="w-8 shrink-0 text-slate-600 select-none text-right pr-2.5">{lineNum}</span>
+                    <span className="whitespace-pre">{line}</span>
+                  </div>
+                );
+              })}
+              
+              {/* Context line (Error line) */}
+              <div className="flex bg-red-950/70 text-red-200 border-l-2 border-red-500 -mx-4 px-4 py-0.5">
+                <span className="w-8 shrink-0 text-red-400 select-none font-bold text-right pr-2.5">{activeFrame.lineNumber}</span>
+                <span className="whitespace-pre font-bold">{activeFrame.contextLine}</span>
+              </div>
+
+              {/* Post context */}
+              {activeFrame.postContext.map((line: string, i: number) => {
+                const lineNum = activeFrame.lineNumber + 1 + i;
+                return (
+                  <div key={i} className="flex opacity-50">
+                    <span className="w-8 shrink-0 text-slate-600 select-none text-right pr-2.5">{lineNum}</span>
+                    <span className="whitespace-pre">{line}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* View on Sentry Button */}
+      <a
+        href={issue.permalink}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-slate-800 text-white px-4 py-2.5 text-xs font-semibold hover:bg-slate-900 transition shadow-sm"
+      >
+        <span>View Issue on Sentry</span>
+        <ExternalLink className="h-3.5 w-3.5" />
+      </a>
+    </motion.div>
+  );
+}
+
+// ─── Pinecone Memory Card ────────────────────────────────────────────────────
+
+function PineconeMemoryCard({ props }: { props: Record<string, unknown> }) {
+  const result = props.result as any;
+  if (!result || !result.matches || result.matches.length === 0) return null;
+
+  const matches = result.matches || [];
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.95 }}
+      animate={{ opacity: 1, scale: 1 }}
+      className="w-full rounded-xl border border-teal-200/60 bg-gradient-to-br from-white via-teal-50/10 to-emerald-50/10 p-5 shadow-sm"
+    >
+      {/* Header */}
+      <div className="flex items-center gap-2 mb-3">
+        <div className="flex h-5 w-5 items-center justify-center rounded bg-teal-600 text-white">
+          <BrainCircuit className="h-3.5 w-3.5" />
+        </div>
+        <span className="text-xs font-bold uppercase tracking-wider text-teal-700">Pinecone Corporate Memory</span>
+        <span className="ml-auto text-[10px] text-slate-400 font-mono">Index: incident-embeddings</span>
+      </div>
+
+      <div className="space-y-4">
+        {matches.map((match: any, index: number) => (
+          <div
+            key={match.id}
+            className={`border-slate-100 bg-white rounded-lg border p-4 shadow-sm relative overflow-hidden text-left ${
+              index > 0 ? "opacity-75" : ""
+            }`}
+          >
+            {/* Top row with Similarity Score and Date */}
+            <div className="flex items-center justify-between mb-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-teal-50 border border-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-800">
+                {Math.round(match.score * 1000) / 10}% match
+              </span>
+              <span className="text-[10px] text-slate-400 font-medium">
+                {new Date(match.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+              </span>
+            </div>
+
+            {/* Matched Incident Title */}
+            <h4 className="text-sm font-bold text-slate-800">{match.title}</h4>
+
+            {/* Incident Description */}
+            <p className="mt-2 text-xs text-slate-500 leading-relaxed">
+              {match.description}
+            </p>
+
+            {/* Matched Resolution - Elevated visual box */}
+            <div className="mt-3.5 rounded-lg border border-teal-100 bg-teal-50/30 p-3">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-teal-800 mb-1.5 flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-teal-600" />
+                Proven Resolution Step
+              </div>
+              <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed font-sans">
+                {match.resolution}
+              </p>
+            </div>
+
+            {/* Tags list */}
+            <div className="mt-3 flex flex-wrap gap-1">
+              {match.tags.map((tag: string) => (
+                <span key={tag} className="inline-flex items-center rounded-full bg-slate-50 border border-slate-100 px-2 py-0.5 text-[9px] font-semibold text-slate-500">
+                  #{tag}
+                </span>
+              ))}
+            </div>
+
+            {/* Action Links to past context */}
+            <div className="mt-3.5 pt-3 border-t border-slate-100 flex items-center gap-4 text-[10.5px] font-semibold text-teal-700">
+              <a
+                href={match.issueUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 hover:text-teal-900 transition"
+              >
+                <span>View Linear #{match.id.split('-').pop()?.toUpperCase()}</span>
+                <ArrowUpRight className="h-3 w-3" />
+              </a>
+              <a
+                href={match.sentryUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 hover:text-teal-900 transition border-l border-slate-200 pl-4"
+              >
+                <span>View Sentry Archive</span>
+                <ArrowUpRight className="h-3 w-3" />
+              </a>
+            </div>
+          </div>
+        ))}
+      </div>
     </motion.div>
   );
 }

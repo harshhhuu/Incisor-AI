@@ -163,6 +163,8 @@ export class CoralService {
           "github.issues",
           "github.pulls",
           "github.repos",
+          "github.repositories",
+          "github.user_repos",
           "slack.channels",
           "slack.messages",
           "slack.users",

@@ -13,7 +13,7 @@ graph LR
     subgraph Backend["Express Backend :4000"]
         API[REST API]
         CS[CoralService]
-        AI[ClaudeService / NLP Engine]
+        AI[NlpEngine / NLP Engine]
         MC[MemoryCache]
         DB[(SQLite / LibSQL)]
     end

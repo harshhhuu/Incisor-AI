@@ -135,20 +135,11 @@ class CoralSyncService {
 
       // ─── 3. Sync GitHub Commits ────────────────────────────────────────────
       try {
-        let commitRes;
-        try {
-          commitRes = await coralService.executeQuery(
-            "select * from github.commits limit 10",
-            4000,
-            true
-          );
-        } catch {
-          commitRes = await coralService.executeQuery(
-            "select sha, message, author_name, repo_name, commit_time, html_url from github.commits order by commit_time desc limit 10",
-            4000,
-            true
-          );
-        }
+        const commitRes = await coralService.executeQuery(
+          "select sha, commit__message, commit__author__name, repo, commit__author__date, html_url from github.commits where owner = 'harshhhuu' and repo = 'Incisor-AI' order by commit__author__date desc limit 10",
+          4000,
+          true
+        );
 
         const findValue = (row: Record<string, any>, candidates: string[]): any => {
           for (const candidate of candidates) {

@@ -1,10 +1,13 @@
 import type { CorrelationData, Incident, SourceHealth } from "@incisor/types";
 import { coralService } from "../coral/CoralService.js";
-import { claudeService } from "./ClaudeService.js";
+import { nlpEngine } from "./NlpEngine.js";
+import { kubernetesService } from "../k8s/KubernetesService.js";
+import { sentryService } from "../integrations/SentryService.js";
+import { pineconeService } from "../integrations/PineconeService.js";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-export type CardType = "war-room" | "query-result" | "status" | "source-health" | "rca" | "proactive-revert";
+export type CardType = "war-room" | "query-result" | "status" | "source-health" | "rca" | "proactive-revert" | "k8s-pod-status" | "sentry-trace" | "pinecone-memory";
 
 export type ChatCard = {
   type: CardType;
@@ -16,11 +19,26 @@ export type ChatResponse = {
   card?: ChatCard;
 };
 
-type Intent = "war-room" | "query" | "status" | "rca" | "source-health" | "anomalies" | "general";
+type Intent = "war-room" | "query" | "status" | "rca" | "source-health" | "anomalies" | "k8s-pod-status" | "create-ticket" | "fetch-stack-trace" | "search-memory" | "general";
 
 // ─── Intent Scoring Rules ────────────────────────────────────────────────────
 
 const intentRules: { intent: Intent; keywords: string[]; boost: number }[] = [
+  {
+    intent: "fetch-stack-trace",
+    keywords: ["sentry", "stack trace", "code", "where is the error", "trace", "stacktrace", "sentry trace", "error line", "crash line"],
+    boost: 16
+  },
+  {
+    intent: "search-memory",
+    keywords: ["pinecone", "past incidents", "happened before", "memory", "history", "corporate memory", "vector search", "similar incidents", "similar errors"],
+    boost: 16
+  },
+  {
+    intent: "k8s-pod-status",
+    keywords: ["kubernetes", "k8s", "pods", "pod", "container", "infrastructure", "restart pod"],
+    boost: 14
+  },
   {
     intent: "anomalies",
     keywords: ["anomaly", "anomalies", "watcher", "bad deploy", "bad-deploy", "suspect", "correlate", "scan", "revert"],
@@ -77,8 +95,16 @@ export class ChatNlpService {
         return this.handleRca(message);
       case "source-health":
         return this.handleSourceHealth();
+      case "k8s-pod-status":
+        return this.handleK8sPodStatus();
+      case "create-ticket":
+        return this.handleCreateTicket(message);
+      case "fetch-stack-trace":
+        return this.handleFetchStackTrace();
+      case "search-memory":
+        return this.handleSearchMemory(message);
       default:
-        return this.handleGeneral(message);
+        return await this.handleGeneral(message);
     }
   }
 
@@ -100,6 +126,10 @@ export class ChatNlpService {
         bestScore = score;
         bestIntent = rule.intent;
       }
+    }
+
+    if (lower.includes("ticket") || lower.includes("linear") || lower.includes("jira") || lower.includes("bug")) {
+      return "create-ticket" as any;
     }
 
     return bestIntent;
@@ -150,7 +180,7 @@ export class ChatNlpService {
   private async handleQuery(message: string): Promise<ChatResponse> {
     try {
       const schema = await coralService.discoverSchema();
-      const sql = await claudeService.generateSql(message, schema);
+      const sql = await nlpEngine.generateSql(message, schema);
 
       // ─── QA TRACE: NLP COMPILATION ───
       console.log(`\n${"━".repeat(60)}`);
@@ -223,7 +253,7 @@ export class ChatNlpService {
 
     const correlation = await coralService.correlateIncident(target.id);
     let rca = "";
-    for await (const chunk of claudeService.generateRca(correlation)) {
+    for await (const chunk of nlpEngine.generateRca(correlation)) {
       rca += chunk;
     }
 
@@ -237,6 +267,22 @@ export class ChatNlpService {
           severity: target.severity,
           confidence: Math.round(correlation.confidenceScore * 100),
           markdown: rca
+        }
+      }
+    };
+  }
+
+  private async handleK8sPodStatus(): Promise<ChatResponse> {
+    const pods = await kubernetesService.listPods("default");
+    const running = pods.filter((p: any) => p.status === "Running").length;
+    const failing = pods.length - running;
+
+    return {
+      text: `☸️ Found **${pods.length} pods** in the default namespace. ${failing > 0 ? `⚠️ ${failing} pod(s) are failing or restarting.` : "All pods are running smoothly."}`,
+      card: {
+        type: "k8s-pod-status",
+        props: {
+          pods
         }
       }
     };
@@ -349,20 +395,90 @@ export class ChatNlpService {
     }
   }
 
-  private handleGeneral(message: string): ChatResponse {
-    const suggestions = [
-      "Scan for anomalies / bad deploys",
-      "Show me critical incidents",
-      "What's the current status?",
-      "Check source health",
-      "Declare a war room for billing-service",
-      "Run root cause analysis on the latest incident",
-      "List recent GitHub commits"
-    ];
+  private async handleGeneral(message: string): Promise<ChatResponse> {
+    return {
+      text: await nlpEngine.generateGeneralResponse(message)
+    };
+  }
+
+  private async handleCreateTicket(input?: string): Promise<ChatResponse> {
+    const incidents = await coralService.listIncidents();
+    const criticalIncidents = incidents.filter(i => i.severity === "critical");
+    const targetIncident = criticalIncidents[0] || incidents[0];
+
+    if (!targetIncident) {
+      return { text: "No active incidents found to create a ticket for." };
+    }
+
+    const title = targetIncident.title;
+    const severity = targetIncident.severity;
+    const service = targetIncident.service;
+    
+    // Auto-generate RCA context for the ticket
+    const correlation = await coralService.correlateIncident(targetIncident.id);
+    let rcaSummary = "";
+    try {
+      // For speed in hackathon demo, we just use a brief summary based on confidence
+      const highestRiskDeploy = correlation.commits.sort((a, b) => b.riskScore - a.riskScore)[0];
+      rcaSummary = `High-confidence (${Math.round(correlation.confidenceScore * 100)}%) root cause identified in ${service}.\n\nSource: ${highestRiskDeploy?.repo ?? "unknown"}\nCommit: ${highestRiskDeploy?.sha?.slice(0, 7) ?? "unknown"}`;
+    } catch {
+      rcaSummary = "No detailed RCA available.";
+    }
+
+    const description = `**Incident ID:** ${targetIncident.id}\n**Severity:** ${severity.toUpperCase()}\n**Service:** ${service}\n\n**RCA Summary:**\n${rcaSummary}`;
 
     return {
-      text: `I can help you investigate incidents, run queries, and take actions. Here are some things you can try:\n\n${suggestions.map((s) => `• _"${s}"_`).join("\n")}`,
+      text: "I've drafted a bug ticket based on the latest incident. Review the details below and click **Create** to sync it to Linear.",
+      card: {
+        type: "create-ticket" as any,
+        props: {
+          incidentId: targetIncident.id,
+          title: `[${severity.toUpperCase()}] ${title}`,
+          description,
+          service,
+          severity
+        }
+      }
     };
+  }
+
+  private async handleFetchStackTrace(): Promise<ChatResponse> {
+    try {
+      const issue = await sentryService.getLatestIssue();
+      const inAppFrame = issue.stacktrace.find(f => f.inApp) || issue.stacktrace[0];
+      return {
+        text: `🔍 **Sentry Stack Trace:** Retrieved latest unresolved exception for **${issue.project}**. Found code file \`${inAppFrame?.filename || "unknown"}\` at line **${inAppFrame?.lineNumber || 0}**.`,
+        card: {
+          type: "sentry-trace",
+          props: {
+            issue
+          }
+        }
+      };
+    } catch (error: any) {
+      return {
+        text: `❌ Failed to fetch Sentry stack trace: ${error.message}`
+      };
+    }
+  }
+
+  private async handleSearchMemory(message: string): Promise<ChatResponse> {
+    try {
+      const result = await pineconeService.searchPastIncidents(message);
+      return {
+        text: `🧠 **Pinecone Vector Search:** Queried corporate memory database for context. Found **${result.matches.length} highly similar historical incident(s)**.`,
+        card: {
+          type: "pinecone-memory",
+          props: {
+            result
+          }
+        }
+      };
+    } catch (error: any) {
+      return {
+        text: `❌ Failed to query Pinecone corporate memory: ${error.message}`
+      };
+    }
   }
 }
 

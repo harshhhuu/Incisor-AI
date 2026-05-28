@@ -78,5 +78,15 @@ export const api = {
       if (done) break;
       onChunk(decoder.decode(value, { stream: true }));
     }
-  }
+  },
+  restartPod: (name: string, namespace: string = "default") =>
+    json<{ success: boolean; message: string }>("/api/actions/k8s/restart-pod", {
+      method: "POST",
+      body: JSON.stringify({ name, namespace })
+    }),
+  createLinearTicket: (title: string, description: string) =>
+    json<{ success: boolean; message: string; ticket: { id: string; url: string; identifier: string } }>("/api/actions/linear/create-ticket", {
+      method: "POST",
+      body: JSON.stringify({ title, description })
+    })
 };

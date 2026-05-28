@@ -6,7 +6,8 @@ import { api } from "@/lib/api";
 import { sql } from "@codemirror/lang-sql";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import CodeMirror from "@uiw/react-codemirror";
-import { Database, Play, ShieldCheck } from "lucide-react";
+import { Database, Play, ShieldCheck, Loader2 } from "lucide-react";
+import { motion } from "framer-motion";
 import { Fragment, useState } from "react";
 import { toast } from "sonner";
 
@@ -92,8 +93,19 @@ export function SqlPlayground() {
               Read-only execution
             </div>
             <Button onClick={() => mutation.mutate(query)} disabled={mutation.isPending}>
-              <Play className="h-4 w-4" />
-              Run
+              {mutation.isPending ? (
+                <>
+                  <motion.div animate={{ rotate: 360 }} transition={{ duration: 1, repeat: Infinity, ease: "linear" }}>
+                    <Loader2 className="h-4 w-4" />
+                  </motion.div>
+                  Running...
+                </>
+              ) : (
+                <>
+                  <Play className="h-4 w-4" />
+                  Run
+                </>
+              )}
             </Button>
           </div>
           <CodeMirror
@@ -168,7 +180,14 @@ export function SqlPlayground() {
           )}
 
           <div className="overflow-auto rounded-lg border border-slate-200">
-            {mutation.data ? (
+            {mutation.isPending ? (
+              <div className="flex flex-col items-center justify-center p-12 text-slate-500">
+                <motion.div animate={{ rotate: 360 }} transition={{ duration: 1, repeat: Infinity, ease: "linear" }} className="mb-3">
+                  <Loader2 className="h-8 w-8 text-emerald-500" />
+                </motion.div>
+                <p className="text-sm font-medium">Executing query across incident mesh...</p>
+              </div>
+            ) : mutation.data ? (
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-[0.18em] text-slate-500 border-b border-slate-100">
                   <tr>

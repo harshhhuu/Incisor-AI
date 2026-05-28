@@ -60,7 +60,15 @@ export async function bootstrapDatabase() {
       // Incident 5: Billing discrepancy
       `insert into incidents values ('inc_billing_sync','Stripe webhook sync failing for PRO subscriptions','billing-service','high','open','2026-05-25T02:00:00.000Z','2026-05-25T08:25:00.000Z',48,'growth','datadog:billing-service:webhook-failures')`,
       `insert into commits values ('1a2b3c4','inc_billing_sync','bump stripe-node to v14','Alex G','coral/billing','2026-05-24T18:00:00.000Z',0.65,'https://github.com/coral/billing/commit/1a2b3c4')`,
-      `insert into alerts values ('dd-3321','inc_billing_sync','Datadog','Stripe webhook failure rate > 5%','high','2026-05-25T02:15:00.000Z','alert')`
+      `insert into alerts values ('dd-3321','inc_billing_sync','Datadog','Stripe webhook failure rate > 5%','high','2026-05-25T02:15:00.000Z','alert')`,
+
+      // Incident 6: db-cluster crash
+      `insert into incidents values ('inc_db_cluster','Database connection timeout and CrashLoopBackOff','db-cluster','critical','open','2026-05-25T08:30:00.000Z','2026-05-25T08:35:00.000Z',15,'infrastructure','k8s:db-cluster-node-0:crashloopbackoff')`,
+      `insert into commits values ('e8d9f1a','inc_db_cluster','update db connection pool limits','Sarah Jenkins','coral/infrastructure','2026-05-25T08:20:00.000Z',0.95,'https://github.com/coral/infrastructure/commit/e8d9f1a')`,
+      `insert into alerts values ('k8s-001','inc_db_cluster','Kubernetes','db-cluster-node-0 in CrashLoopBackOff','critical','2026-05-25T08:31:00.000Z','triggered')`,
+      `insert into alerts values ('se-4021','inc_db_cluster','Sentry','ConnectionTimeoutError in db-cluster','high','2026-05-25T08:32:00.000Z','unresolved')`,
+      `insert into slack_messages values ('sl-10','inc_db_cluster','#infra-ops','sarah','Pods are crashing after the connection pool update. I think we set the limits too high.','2026-05-25T08:34:00.000Z','urgent')`,
+      `insert into metric_anomalies values ('mt-10','inc_db_cluster','db.connection_timeouts','db-cluster',0,15,'count','2026-05-25T08:33:00.000Z')`
     ],
     "write"
   );

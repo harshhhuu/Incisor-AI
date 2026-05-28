@@ -1,61 +1,12 @@
 import type { CorrelationData } from "@incisor/types";
-import Anthropic from "@anthropic-ai/sdk";
 import { env } from "../../config/env.js";
 
-export class ClaudeService {
+export class NlpEngine {
   /**
    * Generates a dynamic Root Cause Analysis (RCA) report.
-   * Connects to Claude Sonnet if ANTHROPIC_API_KEY is available,
-   * otherwise falls back to a high-quality local offline generator.
+   * Uses the local offline generator.
    */
   async *generateRca(correlationData: CorrelationData): AsyncGenerator<string> {
-    const apiKey = env.ANTHROPIC_API_KEY;
-    if (apiKey && apiKey !== "mock" && !apiKey.startsWith("mock_")) {
-      try {
-        const anthropic = new Anthropic({ apiKey });
-        const stream = await anthropic.messages.create({
-          model: "claude-3-5-sonnet-20241022",
-          max_tokens: 1500,
-          temperature: 0.15,
-          system: "You are IncisorAI, an expert Site Reliability Engineer (SRE). Analyze the correlation data and output a premium, highly structured markdown root cause analysis (RCA) report. Be concise, technical, and precise. Use the format requested by the SRE team.",
-          messages: [
-            {
-              role: "user",
-              content: `Analyze this incident correlation data and generate a detailed SRE RCA report:
-              
-              Incident: ${JSON.stringify(correlationData.incident)}
-              Commits: ${JSON.stringify(correlationData.commits)}
-              Alerts: ${JSON.stringify(correlationData.alerts)}
-              Slack: ${JSON.stringify(correlationData.slack)}
-              Metrics: ${JSON.stringify(correlationData.metrics)}
-              Confidence Score: ${correlationData.confidenceScore}
-              
-              Return a structured markdown response with:
-              1. Executive Summary (include status, occurrences, and overall verdict)
-              2. Timeline (precise chronological order of detections and alerts)
-              3. Likely Root Cause (hypothesis backed by metric signals and commit risks)
-              4. Impacted Systems
-              5. Suspected Commits (with risk scores and rationale)
-              6. Remediation Suggestions (immediate actions and long-term preventions)
-              
-              Do not include conversational filler. Start directly with markdown headers.`
-            }
-          ],
-          stream: true
-        });
-
-        for await (const chunk of stream) {
-          if (chunk.type === "content_block_delta" && chunk.delta && "text" in chunk.delta) {
-            yield chunk.delta.text;
-          }
-        }
-        return;
-      } catch (error) {
-        console.error("[ClaudeService] Real Anthropic generation failed, falling back to local offline RCA:", error);
-      }
-    }
-
-    // Offline / Mock fallback
     yield this.localRca(correlationData);
   }
 
@@ -90,6 +41,12 @@ export class ClaudeService {
         }
       }
 
+      // Namespace boost: e.g. "github.commits" gets boosted if prompt has "github"
+      const namespace = tableName.split(".")[0];
+      if (namespace && namespace !== tableName && promptLower.includes(namespace)) {
+        score += 20;
+      }
+
       if (score > maxMatchScore) {
         maxMatchScore = score;
         targetTable = table.name;
@@ -101,23 +58,37 @@ export class ClaudeService {
       targetTable = "incidents";
     }
 
+    // Remap github.repos to github.repositories so we can search ANY github account's repos using owner__login
+    if (targetTable === "github.repos" || targetTable === "github.user_repos") {
+      targetTable = "github.repositories";
+    }
+
     const matchedTableSchema = schema.find((t) => t.name === targetTable);
     const columns = matchedTableSchema ? matchedTableSchema.columns.map((c) => c.name) : [];
 
     // 2. Select columns extraction (e.g. "show id and title")
     let selectFields = "*";
     if (columns.length > 0) {
+      // Split prompt to only look for select columns in the prefix (before filters like 'from', 'where', 'user', 'repo')
+      const selectContext = promptLower.split(/\b(?:from|where|user|repo|with|for)\b/)[0] ?? promptLower;
+
       const foundCols = columns.filter((col) => {
         const colLower = col.toLowerCase();
         if (colLower.length <= 2) return false;
         
         // Match if mentioned as an isolated word in the select context
         const regex = new RegExp(`\\b${colLower}\\b`);
-        return regex.test(promptLower);
+        return regex.test(selectContext);
       });
 
       if (foundCols.length > 0) {
         selectFields = foundCols.join(", ");
+      } else if (targetTable === "github.repositories") {
+        // Fallback to essential columns instead of all 128 raw API fields
+        selectFields = "id, name, full_name, description, private, stargazers_count, language, updated_at";
+      } else if (targetTable === "github.commits") {
+        // Fallback to clean commit details
+        selectFields = "sha, commit__message, author__login, commit__author__date";
       }
     }
 
@@ -127,6 +98,9 @@ export class ClaudeService {
     if (matchedTableSchema) {
       for (const col of matchedTableSchema.columns) {
         const colLower = col.name.toLowerCase();
+
+        // Skip dynamic heuristic columns for now to avoid double-adding
+        if (colLower === "owner" || colLower === "repo" || colLower === "owner__login") continue;
 
         if (promptLower.includes(colLower)) {
           // A: Greater than logic
@@ -160,24 +134,56 @@ export class ClaudeService {
     }
 
     // 4. Supply robust defaults for dynamic third-party demo sources (like github)
-    if (targetTable === "github.commits") {
-      if (!whereConditions.some((c) => c.toLowerCase().includes("owner"))) {
-        whereConditions.push("owner = 'harshhhuu'");
+    if (targetTable?.startsWith("github.")) {
+      // Extract owner (e.g. from user - "harshhhuu" or owner = "harshhhuu" or user: "harshhhuu")
+      const ownerMatch = promptLower.match(/(?:owner|user)\s*(?:-|is|=|:)\s*['"]?([a-zA-Z0-9_-]+)['"]?/);
+      let owner = ownerMatch?.[1];
+      
+      const ownerColumnName = targetTable === "github.repositories" ? "owner__login" : "owner";
+
+      if (owner) {
+        whereConditions.push(`${ownerColumnName} = '${owner}'`);
+      } else if (!whereConditions.some((c) => c.toLowerCase().includes(ownerColumnName))) {
+        owner = 'harshhhuu';
+        whereConditions.push(`${ownerColumnName} = '${owner}'`);
       }
-      if (!whereConditions.some((c) => c.toLowerCase().includes("repo"))) {
-        whereConditions.push("repo = 'Incisor-AI'");
+
+      if (targetTable === "github.commits") {
+        // Extract repo (e.g. from repo - "Incisor-AI" or repo = "Incisor-AI" or repo: "Incisor-AI")
+        const repoMatch = promptLower.match(/repo\s*(?:-|is|=|:)\s*['"]?([a-zA-Z0-9_-]+)['"]?/);
+        let repo = repoMatch?.[1];
+        if (repo) {
+          whereConditions.push(`repo = '${repo}'`);
+        } else if (!whereConditions.some((c) => c.toLowerCase().includes("repo"))) {
+          // If a custom owner was provided but no repository was specified, raise a helpful error
+          if (owner !== 'harshhhuu') {
+            throw new Error(`To fetch commits for user "${owner}", you must specify the repository name (e.g., add \`and repo - "my-repo"\` to your query).`);
+          }
+          repo = 'Incisor-AI';
+          whereConditions.push(`repo = '${repo}'`);
+        }
       }
+    }
+
+    // 4.5 Heuristics for common SRE phrases
+    if (columns.includes("severity")) {
+      if (promptLower.includes("critical")) whereConditions.push("severity = 'critical'");
+      else if (promptLower.includes("high")) whereConditions.push("severity = 'high'");
+      else if (promptLower.includes("medium")) whereConditions.push("severity = 'medium'");
+      else if (promptLower.includes("low")) whereConditions.push("severity = 'low'");
     }
 
     // 5. Order clause compilation
     let orderClause = "";
-    if (promptLower.includes("latest") || promptLower.includes("recent") || promptLower.includes("newest")) {
+    if (promptLower.includes("latest") || promptLower.includes("recent") || promptLower.includes("newest") || promptLower.includes("past hour") || promptLower.includes("last hour")) {
       if (columns.includes("last_seen")) {
         orderClause = " ORDER BY last_seen DESC";
       } else if (columns.includes("timestamp")) {
         orderClause = " ORDER BY timestamp DESC";
       } else if (columns.includes("deployed_at")) {
         orderClause = " ORDER BY deployed_at DESC";
+      } else if (columns.includes("commit__author__date")) {
+        orderClause = " ORDER BY commit__author__date DESC";
       }
     }
 
@@ -235,8 +241,16 @@ ${data.commits.map((item) => `- \`${item.sha}\` in ${item.repo}: ${item.message}
 
 Overall confidence: **${Math.round(data.confidenceScore * 100)}%** based on source coverage and commit risk.
 
-</details>`;
+  </details>`;
+  }
+
+  async generateGeneralResponse(message: string): Promise<string> {
+    return `I am IncisorAI, your autonomous SRE agent. I can help you run queries and actions across your incident mesh like:
+• *"Show me critical incidents"*
+• *"Run root cause analysis on the latest incident"*
+• *"Scan for anomalies"*
+• *"Declare a war room"*`;
   }
 }
 
-export const claudeService = new ClaudeService();
+export const nlpEngine = new NlpEngine();

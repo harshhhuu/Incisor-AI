@@ -8,7 +8,7 @@ IncisorAI is a dark-mode-first incident intelligence MVP that correlates Sentry,
 - **CoralService abstraction** is the query boundary. In production it can call `CORAL_SQL_ENDPOINT`; locally it falls back to SQLite seeded data so demos work without secrets.
 - **SQLite + Drizzle schema first** gives a fast local database path while preserving a typed relational model for later migration.
 - **In-memory cache behind a tiny interface** keeps hackathon latency low and leaves a Redis swap straightforward.
-- **Streaming RCA** uses Claude Sonnet when `ANTHROPIC_API_KEY` is set and a local markdown RCA fallback when it is not.
+- **Streaming RCA** uses the Local NLP Engine for lightning fast root cause analysis.
 - **Safe SQL playground** only allows `SELECT`/`WITH`, blocks destructive/admin SQL, dedupes cached queries, and applies backend timeouts.
 
 ## Structure
@@ -16,7 +16,7 @@ IncisorAI is a dark-mode-first incident intelligence MVP that correlates Sentry,
 ```txt
 apps/
   web/      Next.js 14 App Router, Tailwind, TanStack Query, Framer Motion
-  server/   Express TypeScript API, Coral integration, Claude streaming
+  server/   Express TypeScript API, Coral integration, NLP Engine
 packages/
   shared/   validation and SQL guard helpers
   types/    shared product contracts
@@ -42,7 +42,7 @@ Open:
 ## Environment
 
 ```bash
-ANTHROPIC_API_KEY=          # enables Claude Sonnet RCA streaming
+
 CORAL_SQL_ENDPOINT=         # optional Coral MCP SQL bridge
 CORAL_API_KEY=              # optional Coral bearer token
 DATABASE_URL=file:./incisor.db
@@ -73,7 +73,6 @@ Create a Railway service from the repo and use `infra/railway.json` or the `apps
 ```bash
 NODE_ENV=production
 WEB_ORIGIN=https://your-vercel-domain.vercel.app
-ANTHROPIC_API_KEY=...
 CORAL_SQL_ENDPOINT=...
 CORAL_API_KEY=...
 ```

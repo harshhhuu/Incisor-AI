@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { sqlQuerySchema } from "@incisor/shared";
 import { coralService } from "../services/coral/CoralService.js";
-import { claudeService } from "../services/ai/ClaudeService.js";
+import { nlpEngine } from "../services/ai/NlpEngine.js";
 
 export const sqlRouter = Router();
 
@@ -30,7 +30,7 @@ sqlRouter.post("/copilot", async (req, res, next) => {
       return;
     }
     const schema = await coralService.discoverSchema();
-    const query = await claudeService.generateSql(prompt, schema);
+    const query = await nlpEngine.generateSql(prompt, schema);
     res.json({ query });
   } catch (error) {
     next(error);

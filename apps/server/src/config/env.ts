@@ -27,9 +27,12 @@ const envSchema = z.object({
   DATABASE_URL: z.string().default("file:./incisor.db"),
   CORAL_SQL_ENDPOINT: z.string().url().optional().or(z.literal("")),
   CORAL_API_KEY: z.string().optional().or(z.literal("")),
-  ANTHROPIC_API_KEY: z.string().optional().or(z.literal("")),
+
   GITHUB_PAT: z.string().optional().or(z.literal("")),
   SLACK_BOT_TOKEN: z.string().optional().or(z.literal("")),
+  LINEAR_API_KEY: z.string().optional().or(z.literal("")),
+  SENTRY_API_KEY: z.string().optional().or(z.literal("")),
+  PINECONE_API_KEY: z.string().optional().or(z.literal("")),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().default(60000),
   RATE_LIMIT_MAX: z.coerce.number().default(120)
 });
