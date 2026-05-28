@@ -12,6 +12,7 @@ import { sqlRouter } from "./routes/sql.js";
 import { chatRouter, actionsRouter, eventsRouter } from "./routes/chat.js";
 import { coralService } from "./services/coral/CoralService.js";
 import { anomalyWatcher } from "./services/ai/AnomalyWatcherService.js";
+import { coralSyncService } from "./services/coral/CoralSyncService.js";
 
 await bootstrapDatabase();
 
@@ -58,5 +59,6 @@ app.use(errorHandler);
 
 app.listen(env.PORT, () => {
   console.log(`IncisorAI API listening on :${env.PORT}`);
-  // anomalyWatcher.start(); // Disabled auto background watcher: now triggered manually via chat
+  // Start background sync from Coral virtual tables automatically
+  coralSyncService.start();
 });
