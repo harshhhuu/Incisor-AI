@@ -1,3 +1,4 @@
+import { publicRepos, runRepos, wantsRepos } from "../integrations/PublicRepos.js";
 import type { CorrelationData, Incident, SourceHealth, SqlResult } from "@incisor/types";
 import { assertSafeSql } from "@incisor/shared";
 import { sqlite } from "../../db/client.js";
@@ -40,10 +41,11 @@ const CORAL_PATH = getCoralExePath();
 
 let hasCoralCli: boolean | null = null;
 async function checkCoralCli(): Promise<boolean> {
+  if (process.env.INCISOR_OFFLINE === "true") return false;
   if (hasCoralCli !== null) return hasCoralCli;
   try {
     // Run version check using execFileAsync (doesn't spawn a shell and handles paths with spaces)
-    await execFileAsync(CORAL_PATH, ["--version"]);
+    await execFileAsync(CORAL_PATH, ["--version"], {timeout: 2500});
     hasCoralCli = true;
   } catch (e) {
     console.error("Coral CLI check failed:", e);
@@ -59,7 +61,11 @@ export class CoralService {
     const started = performance.now();
     const cacheTtl = bypassCache ? 0 : 30_000;
     const result = await cache.dedupe(key, cacheTtl, async () => {
-      if (env.CORAL_SQL_ENDPOINT) {
+      if (/\bfrom\s+github\.public_repositories\b/i.test(safeQuery)) {
+        if(process.env.INCISOR_OFFLINE==="true" && process.env.PUBLIC_GITHUB!=="true") throw new Error("GitHub is disabled in offline mode.");
+        return runRepos(safeQuery);
+      }
+      if (env.CORAL_SQL_ENDPOINT && process.env.INCISOR_OFFLINE !== "true") {
         return this.executeRemoteCoral(safeQuery, timeoutMs);
       }
       
@@ -69,8 +75,7 @@ export class CoralService {
       const queryLower = safeQuery.toLowerCase();
       const isCoralQuery = coralPrefixes.some(prefix => queryLower.includes(prefix));
       
-      const canUseCli = await checkCoralCli();
-      if (canUseCli && isCoralQuery) {
+      if (isCoralQuery && await checkCoralCli()) {
         return this.executeCoralCli(safeQuery, timeoutMs);
       }
       
@@ -78,19 +83,6 @@ export class CoralService {
     });
 
     const durationMs = Math.round(performance.now() - started);
-
-    // ─── QA TRACE: CORAL EXECUTION ───
-    console.log(`\n${"━".repeat(60)}`);
-    console.log(`[QA Trace] ⚡ Coral Query Execution`);
-    console.log(`[QA Trace] Query: ${safeQuery}`);
-    console.log(`[QA Trace] Route: ${env.CORAL_SQL_ENDPOINT ? "Remote Coral" : "Local CLI / SQLite"}`);
-    console.log(`[QA Trace] Result: ${result.value.rows.length} live rows returned.`);
-    console.log(`[QA Trace] Latency: ${durationMs}ms | Cached: ${result.cached}`);
-    if (result.value.rows[0]) {
-      console.log(`[QA Trace] Sample Row:`, JSON.stringify(result.value.rows[0]).substring(0, 120) + "...");
-    }
-    console.log(`${"━".repeat(60)}`);
-    // ─────────────────────────────────
 
     return {
       ...result.value,
@@ -137,7 +129,13 @@ export class CoralService {
     };
   }
 
-  async discoverSchema(): Promise<Array<{ name: string; columns: Array<{ name: string; type: string }> }>> {
+  schemaForPrompt(prompt: string) {
+    if(wantsRepos(prompt)) return Promise.resolve([publicRepos]);
+    const remote = /\b(github|slack|pagerduty|sentry|buildkite|repositories|repos|pulls|issues|channels|users|builds)\b/i.test(prompt);
+    return this.discoverSchema(remote);
+  }
+
+  async discoverSchema(includeVirtual = true): Promise<Array<{ name: string; columns: Array<{ name: string; type: string }> }>> {
     // 1. Get local SQLite schema
     const tables = await this.executeLocalSql("select name from sqlite_master where type = 'table' order by name", 1000);
     const sqliteSchema = await Promise.all(
@@ -154,8 +152,9 @@ export class CoralService {
       })
     );
 
+    if(process.env.INCISOR_OFFLINE!=="true" || process.env.PUBLIC_GITHUB==="true") sqliteSchema.push(publicRepos);
     // 2. If Coral CLI is active, query core virtual tables from Coral
-    const hasCli = await checkCoralCli();
+    const hasCli = includeVirtual && await checkCoralCli();
     if (hasCli) {
       try {
         const virtualTables = [
@@ -204,11 +203,18 @@ export class CoralService {
   }
 
   async checkSourceHealth(): Promise<SourceHealth[]> {
+    if(process.env.INCISOR_OFFLINE==="true") return [];
     return Promise.all(
       sourceNames.map(async (source) => {
         const started = performance.now();
         try {
-          if (source === "Coral") await this.executeQuery("select 1 as ok", 1000);
+          if (source === "Coral") {
+            if (env.CORAL_SQL_ENDPOINT) await this.executeRemoteCoral("select 1 as ok", 2500);
+            else if (!await checkCoralCli()) throw new Error("Coral CLI unavailable");
+          } else {
+            const tables = {Sentry:"sentry.issues",GitHub:"github.repos",PagerDuty:"pagerduty.incidents",Datadog:"datadog.metrics",Slack:"slack.channels"};
+            await this.executeQuery("select 1 from " + tables[source] + " limit 1", 2500);
+          }
           return { source, healthy: true, latencyMs: Math.round(performance.now() - started) };
         } catch (error) {
           return { source, healthy: false, latencyMs: Math.round(performance.now() - started), message: error instanceof Error ? error.message : "Unknown error" };
@@ -218,7 +224,7 @@ export class CoralService {
   }
 
   private async executeLocalSql(query: string, timeoutMs: number): Promise<Omit<SqlResult, "durationMs" | "cached">> {
-    const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("SQL query timed out")), timeoutMs));
+    const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("SQL query timed out")), timeoutMs).unref());
     const execution = sqlite.execute(query);
     const result = await Promise.race([execution, timeout]);
     const rows = result.rows.map((row) => Object.fromEntries(Object.entries(row)));

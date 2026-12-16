@@ -127,7 +127,10 @@ class AnomalyWatcherService {
           a.timestamp as alert_timestamp
         FROM commits c
         JOIN incidents i ON c.incident_id = i.id
-        JOIN alerts a ON a.incident_id = i.id
+        JOIN alerts a ON a.id = (
+          SELECT id FROM alerts WHERE incident_id = i.id AND status NOT IN ('closed','resolved')
+          ORDER BY timestamp DESC, id LIMIT 1
+        )
         WHERE i.severity IN ('critical', 'high')
           AND c.risk_score > 0.7
           AND i.status IN ('open', 'investigating')

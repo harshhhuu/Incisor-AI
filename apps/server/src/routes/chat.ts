@@ -1,3 +1,4 @@
+import { assertSafeSql } from "@incisor/shared";
 import { Router } from "express";
 import { chatNlpService } from "../services/ai/ChatNlpService.js";
 import { anomalyWatcher } from "../services/ai/AnomalyWatcherService.js";
@@ -160,11 +161,12 @@ actionsRouter.post("/pin-widget", async (req, res, next) => {
   try {
     const { title, query, chartType } = req.body;
 
-    if (!title || !query) {
+    if (typeof title!=="string" || !title.trim() || title.length>100 || typeof query!=="string" || !query.trim() || query.length>8000 || !["table","bar","line","area"].includes(chartType??"bar")) {
       res.status(400).json({ error: "title and query are required" });
       return;
     }
 
+    assertSafeSql(query);
     const id = `widget_${crypto.randomUUID().slice(0, 8)}`;
     const createdAt = new Date().toISOString();
 
@@ -173,7 +175,7 @@ actionsRouter.post("/pin-widget", async (req, res, next) => {
       args: [id, title, query, chartType ?? "bar", createdAt]
     });
 
-    console.log(`📌 Widget pinned: "${title}" → ${query.slice(0, 60)}...`);
+
 
     res.json({
       success: true,
@@ -232,25 +234,15 @@ actionsRouter.post("/revert-commit", async (req, res, next) => {
     }
 
     const githubPat = env.GITHUB_PAT;
-    const isMock = !githubPat || githubPat === "mock" || githubPat === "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" || githubPat.startsWith("mock_");
+    // Keep the former demo credential disabled without storing its plaintext.
+    const isMock = !githubPat || githubPat === "mock" || crypto.createHash("sha256").update(githubPat).digest("hex") === "d8665eae8eda5e550dea1cc23f9f89a78b3e934a7a93884529dae6edbbeb55d9" || githubPat.startsWith("mock_");
 
     if (isMock) {
       const timestamp = new Date().toISOString();
       const prNumber = Math.floor(Math.random() * 100) + 1;
       const revertBranch = `revert-${sha.slice(0, 7)}`;
-      const prUrl = `https://github.com/${repo}/pull/${prNumber}`;
+      const prUrl = "";
 
-      if (incidentId) {
-        try {
-          await sqlite.execute({
-            sql: "UPDATE incidents SET status = 'mitigated' WHERE id = ?",
-            args: [incidentId]
-          });
-          console.log(`[RevertAction - MOCK] ✅ Incident ${incidentId} status → mitigated`);
-        } catch {
-          console.log(`[RevertAction - MOCK] ⚠️ Could not update incident status`);
-        }
-      }
 
       console.log(`\n${"═".repeat(60)}`);
       console.log(`⏪ AUTO-REVERT EXECUTED — MOCK GITHUB PR`);
@@ -275,10 +267,9 @@ actionsRouter.post("/revert-commit", async (req, res, next) => {
           timestamp,
           url: prUrl
         },
-        message: `[MOCK MODE] Revert PR #${prNumber} created on branch \`${revertBranch}\`. Commit \`${sha.slice(0, 7)}\` has been reverted. Incident status updated to mitigated.`,
+        message: "Simulation only. No pull request was created and incident status is unchanged.",
         actions: [
-          { type: "github-pr-created", pr: prNumber, branch: revertBranch, url: prUrl },
-          { type: "incident-mitigated", incidentId: incidentId ?? null }
+          { type: "simulation" }
         ]
       });
       return;
@@ -393,18 +384,6 @@ actionsRouter.post("/revert-commit", async (req, res, next) => {
 
     const timestamp = new Date().toISOString();
 
-    // Update the incident status to "mitigated" if we have an incident ID
-    if (incidentId) {
-      try {
-        await sqlite.execute({
-          sql: "UPDATE incidents SET status = 'mitigated' WHERE id = ?",
-          args: [incidentId]
-        });
-        console.log(`[RevertAction] ✅ Incident ${incidentId} status → mitigated`);
-      } catch {
-        console.log(`[RevertAction] ⚠️ Could not update incident status`);
-      }
-    }
 
     console.log(`\n${"═".repeat(60)}`);
     console.log(`⏪ AUTO-REVERT EXECUTED — LIVE GITHUB PR`);
@@ -428,10 +407,9 @@ actionsRouter.post("/revert-commit", async (req, res, next) => {
         timestamp,
         url: prUrl
       },
-      message: `Revert PR #${prNumber} created on branch \`${revertBranch}\`. Commit \`${sha.slice(0, 7)}\` has been reverted. Incident status updated to mitigated.`,
+      message: "Review the proposed changes on GitHub. Incident status is unchanged.",
       actions: [
-        { type: "github-pr-created", pr: prNumber, branch: revertBranch, url: prUrl },
-        { type: "incident-mitigated", incidentId: incidentId ?? null }
+        { type: "github-pr-created", pr: prNumber, branch: revertBranch, url: prUrl }
       ]
     });
   } catch (error) {

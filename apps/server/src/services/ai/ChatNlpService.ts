@@ -1,3 +1,4 @@
+import { wantsRepos } from "../integrations/PublicRepos.js";
 import type { CorrelationData, Incident, SourceHealth } from "@incisor/types";
 import { coralService } from "../coral/CoralService.js";
 import { nlpEngine } from "./NlpEngine.js";
@@ -46,7 +47,7 @@ const intentRules: { intent: Intent; keywords: string[]; boost: number }[] = [
   },
   {
     intent: "war-room",
-    keywords: ["critical", "war room", "warroom", "declare incident", "escalate", "page team", "outage", "sev1", "sev-1", "p0", "emergency"],
+    keywords: ["war room", "warroom", "declare incident", "escalate", "page team", "outage", "sev1", "sev-1", "p0", "emergency"],
     boost: 12
   },
   {
@@ -66,7 +67,7 @@ const intentRules: { intent: Intent; keywords: string[]; boost: number }[] = [
   },
   {
     intent: "query",
-    keywords: ["show me", "list", "find", "what are", "get", "select", "fetch", "query", "search for", "look up", "commits", "alerts", "metrics"],
+    keywords: ["show", "list", "find", "what are", "get", "select", "fetch", "query", "search for", "look up", "commits", "alerts", "metrics"],
     boost: 6
   }
 ];
@@ -80,7 +81,6 @@ export class ChatNlpService {
    */
   async process(message: string): Promise<ChatResponse> {
     const intent = this.classifyIntent(message);
-    console.log(`[ChatNLP] "${message.slice(0, 60)}..." → intent: ${intent}`);
 
     switch (intent) {
       case "anomalies":
@@ -111,6 +111,7 @@ export class ChatNlpService {
   // ─── Intent Classifier ───────────────────────────────────────────────────
 
   private classifyIntent(message: string): Intent {
+    if(wantsRepos(message)) return "query";
     const lower = message.toLowerCase();
     let bestIntent: Intent = "general";
     let bestScore = 0;
@@ -140,12 +141,12 @@ export class ChatNlpService {
   private async handleWarRoom(message: string): Promise<ChatResponse> {
     // Extract incident context from the message
     const incidents = await coralService.listIncidents();
-    const criticalIncidents = incidents.filter((i) => i.severity === "critical");
+    const criticalIncidents = incidents.filter(i=>["open","investigating"].includes(i.status)).filter((i) => i.severity === "critical");
 
     // Try to match a specific incident from the message
     const lower = message.toLowerCase();
     let targetIncident: Incident | undefined = incidents.find((i) =>
-      lower.includes(i.service.toLowerCase()) || lower.includes(i.title.toLowerCase().split(" ")[0]!)
+      lower.includes(i.id.toLowerCase()) || lower.includes(i.service.toLowerCase()) || lower.includes(i.title.toLowerCase().split(" ")[0]!)
     );
 
     // Default to the most recent critical incident
@@ -156,13 +157,14 @@ export class ChatNlpService {
       targetIncident = incidents[0];
     }
 
+    if (!targetIncident) return {text:"No incident is available for a war room."};
     const severity = targetIncident?.severity ?? "high";
     const title = targetIncident?.title ?? "Production Incident";
     const service = targetIncident?.service ?? "unknown-service";
     const occurrences = targetIncident?.occurrences ?? 0;
 
     return {
-      text: `🚨 **War room initiated.** I've identified a ${severity} incident in \`${service}\` with ${occurrences.toLocaleString()} occurrences. Ready to declare an incident channel and notify the team.`,
+      text: `🚨 **War room proposal.** I've identified a ${severity} incident in \`${service}\` with ${occurrences.toLocaleString()} occurrences. Ready to declare an incident channel and notify the team.`,
       card: {
         type: "war-room",
         props: {
@@ -179,18 +181,8 @@ export class ChatNlpService {
 
   private async handleQuery(message: string): Promise<ChatResponse> {
     try {
-      const schema = await coralService.discoverSchema();
+      const schema = await coralService.schemaForPrompt(message);
       const sql = await nlpEngine.generateSql(message, schema);
-
-      // ─── QA TRACE: NLP COMPILATION ───
-      console.log(`\n${"━".repeat(60)}`);
-      console.log(`[QA Trace] 🧠 NLP Engine Compilation`);
-      console.log(`[QA Trace] User Prompt: "${message}"`);
-      console.log(`[QA Trace] Generated SQL: ${sql}`);
-      console.log(`[QA Trace] Schema Tables: ${schema.map(t => t.name).join(", ")}`);
-      console.log(`[QA Trace] Executing against Coral MCP...`);
-      console.log(`${"━".repeat(60)}`);
-      // ─────────────────────────────────
 
       const result = await coralService.executeQuery(sql, 5000);
 
@@ -201,7 +193,7 @@ export class ChatNlpService {
           props: {
             query: sql,
             columns: result.columns.slice(0, 6),
-            rows: result.rows.slice(0, 8),
+            rows: wantsRepos(message)?result.rows:result.rows.slice(0, 8),
             totalRows: result.rows.length,
             durationMs: result.durationMs,
             cached: result.cached
@@ -232,7 +224,7 @@ export class ChatNlpService {
     const totalOccurrences = incidents.reduce((sum, i) => sum + i.occurrences, 0);
 
     return {
-      text: `📋 **${incidents.length} active incidents** with ${totalOccurrences.toLocaleString()} total occurrences. ${bySeverity.critical} critical, ${bySeverity.high} high.`,
+      text: `📋 **${incidents.length} incidents** with ${totalOccurrences.toLocaleString()} total occurrences. ${bySeverity.critical} critical, ${bySeverity.high} high.`,
       card: {
         type: "status",
         props: { bySeverity, byStatus, total: incidents.length, totalOccurrences }
@@ -246,7 +238,7 @@ export class ChatNlpService {
 
     // Try to find a specific incident mentioned
     let target = incidents.find((i) =>
-      lower.includes(i.service.toLowerCase()) || lower.includes(i.title.toLowerCase().split(" ")[0]!)
+      lower.includes(i.id.toLowerCase()) || lower.includes(i.service.toLowerCase()) || lower.includes(i.title.toLowerCase().split(" ")[0]!)
     );
     if (!target) target = incidents[0];
     if (!target) return { text: "No incidents found to analyze." };
@@ -289,6 +281,7 @@ export class ChatNlpService {
   }
 
   private async handleSourceHealth(): Promise<ChatResponse> {
+    if(process.env.INCISOR_OFFLINE==="true") return {text:"Local workspace connected. External sources are disabled in this preview."};
     const sources = await coralService.checkSourceHealth();
     const healthy = sources.filter((s) => s.healthy).length;
     const unhealthy = sources.filter((s) => !s.healthy).length;
@@ -330,7 +323,10 @@ export class ChatNlpService {
           a.timestamp as alert_timestamp
         FROM commits c
         JOIN incidents i ON c.incident_id = i.id
-        JOIN alerts a ON a.incident_id = i.id
+        JOIN alerts a ON a.id = (
+          SELECT id FROM alerts WHERE incident_id = i.id AND status NOT IN ('closed','resolved')
+          ORDER BY timestamp DESC, id LIMIT 1
+        )
         WHERE i.severity IN ('critical', 'high')
           AND c.risk_score > 0.7
           AND i.status IN ('open', 'investigating')
@@ -342,20 +338,20 @@ export class ChatNlpService {
 
       if (!result.rows || result.rows.length === 0) {
         return {
-          text: `🔍 **Anomaly Scan Complete:** No high-risk deployments or active critical alert correlations were found in your environments. All systems are stable!`
+          text: `🔍 **Anomaly Scan Complete:** No matching high-risk deployments were found.`
         };
       }
 
       const topRow = result.rows[0];
       if (!topRow) {
         return {
-          text: `🔍 **Anomaly Scan Complete:** No high-risk deployments or active critical alert correlations were found in your environments. All systems are stable!`
+          text: `🔍 **Anomaly Scan Complete:** No matching high-risk deployments were found.`
         };
       }
       
       const confidencePercent = Math.round(Number(topRow.risk_score) * 100);
 
-      let text = `🔍 **Anomaly Scan Complete:** I detected **${result.rows.length} high-risk deployment correlation(s)** between recent commits and active critical alerts.\n\n`;
+      let text = `🔍 **Anomaly Scan Complete:** I detected **${result.rows.length} high-risk deployment correlation(s)** between commits and alerts on active incidents.\n\n`;
       text += `🚨 **Primary Threat:** Commit \`${String(topRow.sha).slice(0, 7)}\` by **${topRow.author}** in \`${topRow.repo}\` has a **${confidencePercent}% risk score** and correlates directly with active incident **"${topRow.incident_title}"**.\n\n`;
 
       if (result.rows.length > 1) {
@@ -403,8 +399,10 @@ export class ChatNlpService {
 
   private async handleCreateTicket(input?: string): Promise<ChatResponse> {
     const incidents = await coralService.listIncidents();
-    const criticalIncidents = incidents.filter(i => i.severity === "critical");
-    const targetIncident = criticalIncidents[0] || incidents[0];
+    const criticalIncidents = incidents.filter(i=>["open","investigating"].includes(i.status)).filter(i => i.severity === "critical");
+    const lower = input?.toLowerCase() ?? "";
+    const targetIncident = incidents.find(i=>lower.includes(i.id.toLowerCase()) || lower.includes(i.service.toLowerCase())) ??
+      (lower.includes("critical") ? criticalIncidents[0] : incidents[0]);
 
     if (!targetIncident) {
       return { text: "No active incidents found to create a ticket for." };
@@ -420,7 +418,7 @@ export class ChatNlpService {
     try {
       // For speed in hackathon demo, we just use a brief summary based on confidence
       const highestRiskDeploy = correlation.commits.sort((a, b) => b.riskScore - a.riskScore)[0];
-      rcaSummary = `High-confidence (${Math.round(correlation.confidenceScore * 100)}%) root cause identified in ${service}.\n\nSource: ${highestRiskDeploy?.repo ?? "unknown"}\nCommit: ${highestRiskDeploy?.sha?.slice(0, 7) ?? "unknown"}`;
+      rcaSummary = `Correlation confidence (${Math.round(correlation.confidenceScore * 100)}%) for ${service}.\n\nSource: ${highestRiskDeploy?.repo ?? "unknown"}\nCommit: ${highestRiskDeploy?.sha?.slice(0, 7) ?? "unknown"}`;
     } catch {
       rcaSummary = "No detailed RCA available.";
     }

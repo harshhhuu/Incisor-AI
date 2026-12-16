@@ -1,3 +1,4 @@
+import { wantsRepos, repoSql } from "../integrations/PublicRepos.js";
 import type { CorrelationData } from "@incisor/types";
 import { env } from "../../config/env.js";
 
@@ -19,7 +20,8 @@ export class NlpEngine {
     prompt: string,
     schema: Array<{ name: string; columns: Array<{ name: string; type: string }> }>
   ): Promise<string> {
-    const promptLower = prompt.toLowerCase().trim();
+    if(wantsRepos(prompt)) return repoSql(prompt);
+    const promptLower = prompt.toLowerCase().trim().replace(/\brisk score\b/g, "risk_score");
 
     // 1. Detect target table from dynamic schemas
     let targetTable: string | null = null;
@@ -53,6 +55,7 @@ export class NlpEngine {
       }
     }
 
+    if (/\\bgithub\\b/i.test(promptLower) && !targetTable?.startsWith("github.")) throw new Error("GitHub source unavailable. For public repositories, paste a GitHub profile URL.");
     // Default target table fallback
     if (!targetTable || maxMatchScore === 0) {
       targetTable = "incidents";
@@ -104,14 +107,14 @@ export class NlpEngine {
 
         if (promptLower.includes(colLower)) {
           // A: Greater than logic
-          const gtMatch = promptLower.match(new RegExp(`${colLower}\\s*(is\\s+)?(greater\\s+than|>)\\s*(\\d+)`));
+          const gtMatch = promptLower.match(new RegExp(`${colLower}\\s*(is\\s+)?(greater\\s+than|>)\\s*(\\d+(?:\\.\\d+)?)`));
           if (gtMatch) {
             whereConditions.push(`${col.name} > ${gtMatch[3]}`);
             continue;
           }
 
           // B: Less than logic
-          const ltMatch = promptLower.match(new RegExp(`${colLower}\\s*(is\\s+)?(less\\s+than|<)\\s*(\\d+)`));
+          const ltMatch = promptLower.match(new RegExp(`${colLower}\\s*(is\\s+)?(less\\s+than|<)\\s*(\\d+(?:\\.\\d+)?)`));
           if (ltMatch) {
             whereConditions.push(`${col.name} < ${ltMatch[3]}`);
             continue;
@@ -166,11 +169,20 @@ export class NlpEngine {
     }
 
     // 4.5 Heuristics for common SRE phrases
-    if (columns.includes("severity")) {
-      if (promptLower.includes("critical")) whereConditions.push("severity = 'critical'");
-      else if (promptLower.includes("high")) whereConditions.push("severity = 'high'");
-      else if (promptLower.includes("medium")) whereConditions.push("severity = 'medium'");
-      else if (promptLower.includes("low")) whereConditions.push("severity = 'low'");
+    for (const [column, pattern] of [
+      ["severity", /\b(critical|high|medium|low)\b/g],
+      ["status", /\b(open|investigating|mitigated|resolved)\b/g]
+    ] as const) {
+      if (column === "status" && targetTable !== "incidents") continue;
+      if (!columns.includes(column) || whereConditions.some(c => c.startsWith(column + " "))) continue;
+      const values = [...new Set(promptLower.match(pattern))];
+      if (values.length === 1) whereConditions.push(column + " = '" + values[0] + "'");
+      else if (values.length) whereConditions.push(column + " IN ('" + values.join("', '") + "')");
+    }
+
+    if (/\b(past|last) hour\b/.test(promptLower)) {
+      const time = ["last_seen", "timestamp", "deployed_at"].find(c => columns.includes(c));
+      if (time) whereConditions.push("datetime(" + time + ") BETWEEN datetime('now','-1 hour') AND datetime('now')");
     }
 
     // 5. Order clause compilation
@@ -207,41 +219,27 @@ export class NlpEngine {
   private localRca(data: CorrelationData) {
     const commit = data.commits[0];
     const metric = data.metrics[0];
-    return `## Executive Summary
-
-${data.incident.title} is currently **${data.incident.status}** with ${data.incident.occurrences.toLocaleString()} observed events. Cross-source correlation found ${data.commits.length} suspected commit(s), ${data.alerts.length} alert(s), ${data.slack.length} Slack message(s), and ${data.metrics.length} metric anomaly/anomalies.
-
-## Timeline
-
-- ${data.incident.firstSeen}: first detected in ${data.incident.service}
-- ${data.alerts[0]?.timestamp ?? data.incident.firstSeen}: alert fan-out began
-- ${data.slack[0]?.timestamp ?? data.incident.lastSeen}: incident channel discussion captured
-
-## Likely Root Cause
-
-The leading hypothesis is a deploy-related regression${commit ? ` around \`${commit.sha}\` (${commit.message})` : ""}. ${metric ? `The strongest metric signal is \`${metric.metric}\`, which moved from ${metric.baseline}${metric.unit} to ${metric.observed}${metric.unit}.` : ""}
-
-## Impacted Systems
-
-- ${data.incident.service}
-- ${data.incident.owner}
-
-## Suspected Commits
-
-${data.commits.map((item) => `- \`${item.sha}\` in ${item.repo}: ${item.message} (${Math.round(item.riskScore * 100)}% risk)`).join("\n") || "- No high-confidence commit match yet."}
-
-## Remediation Suggestions
-
-- Roll back or feature-flag the highest-risk change.
-- Keep PagerDuty and Datadog alerts linked to the incident record.
-- Add regression coverage around the failing path before redeploying.
-
-<details>
-<summary>Confidence</summary>
-
-Overall confidence: **${Math.round(data.confidenceScore * 100)}%** based on source coverage and commit risk.
-
-  </details>`;
+    const timeline = [
+      { time: data.incident.firstSeen, text: "First detected in " + data.incident.service },
+      ...data.alerts.map(a => ({ time: a.timestamp, text: a.source + " — " + a.title })),
+      ...data.slack.map(m => ({ time: m.timestamp, text: m.channel + " — " + m.author + ": " + m.text }))
+    ].sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
+    const stamp = (iso:string) => !Number.isFinite(Date.parse(iso)) ? "Time unavailable" : new Date(iso).toISOString().replace("T"," ").replace(/\.\d+Z$/, " UTC");
+    return [
+      "## Executive summary",
+      data.incident.title + " is **" + data.incident.status + "** with " + data.incident.occurrences.toLocaleString() + " events on **" + data.incident.service + "**. Owner: " + data.incident.owner + ".",
+      "## Timeline",
+      timeline.map(e => "- " + stamp(e.time) + " · " + e.text).join("\n"),
+      "## Root cause hypothesis",
+      commit ? "Review the deployment of **" + commit.sha + "** (" + commit.message + ") at " + stamp(commit.deployedAt) + ". Timing and risk alone cannot establish causation." : "The available evidence does not identify a cause. No deployment is linked to this incident.",
+      metric ? data.metrics.map(m => "- " + m.metric + " changed from " + m.baseline + " to " + m.observed + " " + m.unit + ".").join("\n") : "No metric anomalies are linked.",
+      "## Suspected commits",
+      data.commits.map(item => "- " + item.sha + " in " + item.repo + " — " + item.message + " (" + Math.round(item.riskScore * 100) + "% risk)").join("\n") || "No matching commits.",
+      "## Next steps",
+      commit ? "Compare errors across deployed versions. Verify the change with the service owner before considering a rollback." : "Check service logs around first detection and compare them with recent configuration and deployment changes.",
+      "## Correlation confidence",
+      Math.round(data.confidenceScore * 100) + "% based on source coverage and commit risk."
+    ].join("\n\n");
   }
 
   async generateGeneralResponse(message: string): Promise<string> {

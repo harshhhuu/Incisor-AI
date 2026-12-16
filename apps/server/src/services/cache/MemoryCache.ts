@@ -18,6 +18,7 @@ export class MemoryCache {
   }
 
   async dedupe<T>(key: string, ttlMs: number, factory: () => Promise<T>) {
+    if (ttlMs <= 0) return { value: await factory(), cached: false };
     const cached = this.get<T>(key);
     if (cached) return { value: cached, cached: true };
     const value = await factory();

@@ -46,6 +46,9 @@ app.use(
   })
 );
 
+app.get("/api/connection", (_req, res) => {
+  res.json({ local: process.env.INCISOR_OFFLINE === "true" });
+});
 app.get("/api/health", async (_req, res) => {
   res.json({ ok: true, sources: await coralService.checkSourceHealth() });
 });
@@ -57,8 +60,8 @@ app.use("/api/actions", actionsRouter);
 app.use("/api/events", eventsRouter);
 app.use(errorHandler);
 
-app.listen(env.PORT, () => {
+app.listen(env.PORT, process.env.HOST ?? "0.0.0.0", () => {
   console.log(`IncisorAI API listening on :${env.PORT}`);
   // Start background sync from Coral virtual tables automatically
-  coralSyncService.start();
+  if (process.env.INCISOR_OFFLINE !== "true") coralSyncService.start();
 });

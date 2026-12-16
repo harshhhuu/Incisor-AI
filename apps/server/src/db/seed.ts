@@ -13,16 +13,9 @@ export async function bootstrapDatabase() {
     "write"
   );
 
-  await sqlite.batch(
-    [
-      `delete from incidents`,
-      `delete from commits`,
-      `delete from alerts`,
-      `delete from slack_messages`,
-      `delete from metric_anomalies`
-    ],
-    "write"
-  );
+  // Seed only an empty workspace. Preserve webhook and sync records across restarts.
+  const existing = await sqlite.execute("select 1 from incidents limit 1");
+  if (existing.rows.length) return;
 
   await sqlite.batch(
     [

@@ -5,7 +5,7 @@ export class KubernetesService {
   private isConfigured = false;
 
   constructor() {
-    this.init();
+    if (process.env.INCISOR_OFFLINE !== "true") this.init();
   }
 
   private init() {

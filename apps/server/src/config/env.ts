@@ -37,5 +37,7 @@ const envSchema = z.object({
   RATE_LIMIT_MAX: z.coerce.number().default(120)
 });
 
-export const env = envSchema.parse(process.env);
+export const env = envSchema.parse(process.env.INCISOR_OFFLINE === "true" ? {
+  ...process.env, GITHUB_PAT:"", SLACK_BOT_TOKEN:"", LINEAR_API_KEY:"", SENTRY_API_KEY:"", PINECONE_API_KEY:"", CORAL_SQL_ENDPOINT:"", CORAL_API_KEY:""
+}:process.env);
 

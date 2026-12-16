@@ -25,11 +25,11 @@ sqlRouter.get("/schema", async (_req, res, next) => {
 sqlRouter.post("/copilot", async (req, res, next) => {
   try {
     const { prompt } = req.body;
-    if (!prompt) {
+    if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 2000) {
       res.status(400).json({ error: "Prompt is required" });
       return;
     }
-    const schema = await coralService.discoverSchema();
+    const schema = await coralService.schemaForPrompt(prompt);
     const query = await nlpEngine.generateSql(prompt, schema);
     res.json({ query });
   } catch (error) {

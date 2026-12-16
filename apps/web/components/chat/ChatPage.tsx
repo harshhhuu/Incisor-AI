@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import {useQuery} from "@tanstack/react-query";
 import { useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import ReactMarkdown from "react-markdown";
@@ -40,48 +42,28 @@ const quickActions = [
 // ─── Main Component ──────────────────────────────────────────────────────────
 
 export function ChatPage() {
+  const connection = useQuery({queryKey:["connection"],queryFn:api.connection});
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Load chat history from sessionStorage on mount, but clear if browser was refreshed
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const isReload = window.performance && 
-        (window.performance.getEntriesByType("navigation")[0] as any)?.type === "reload";
-      
-      if (isReload) {
-        sessionStorage.removeItem("incisor_chat_history");
-      } else {
-        const saved = sessionStorage.getItem("incisor_chat_history");
-        if (saved) {
-          try {
-            const parsed = JSON.parse(saved);
-            const messagesWithDates = parsed.map((msg: any) => ({
-              ...msg,
-              timestamp: new Date(msg.timestamp)
-            }));
-            setMessages(messagesWithDates);
-          } catch (e) {
-            console.error("Failed to parse saved chat history", e);
-          }
-        }
-      }
-    }
-  }, []);
-
-  // Save messages to sessionStorage on update
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      if (messages.length > 0) {
-        sessionStorage.setItem("incisor_chat_history", JSON.stringify(messages));
-      } else {
-        sessionStorage.removeItem("incisor_chat_history");
-      }
-    }
-  }, [messages]);
+  const [ready,setReady]=useState(false);
+  useEffect(()=>{
+    try {
+      const saved=JSON.parse(sessionStorage.getItem("incisor_chat_history")||"[]");
+      setMessages(saved.map((m:ChatMessage)=>({...m,timestamp:new Date(m.timestamp)})));
+    } catch {toast.error("Couldn’t restore this conversation.")}
+    setReady(true);
+  },[]);
+  useEffect(()=>{
+    if(!ready)return;
+    try{
+      if(messages.length)sessionStorage.setItem("incisor_chat_history",JSON.stringify(messages.slice(-60)));
+      else sessionStorage.removeItem("incisor_chat_history");
+    }catch{toast.error("Browser storage is full. New messages may not survive refresh.")}
+  },[ready,messages]);
 
   function clearHistory() {
     if (typeof window !== "undefined") {
@@ -135,19 +117,16 @@ export function ChatPage() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-6rem)] flex-col">
+    <div className="flex h-[calc(100dvh-9rem)] min-h-[480px] flex-col">
       {/* Header */}
       <header className="shrink-0 flex items-start justify-between">
         <div>
-          <div className="text-sm font-medium uppercase tracking-[0.24em] text-emerald-700">Agentic command interface</div>
-          <h1 className="mt-3 text-4xl font-semibold tracking-tight text-slate-800">Talk to your incident mesh.</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-            Ask questions, run queries, declare war rooms, and trigger actions — powered by a zero-cost local NLP engine.
-          </p>
+          <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight text-slate-800">Incident agent</h1>
+          <p className="mt-2 text-sm text-slate-600">{connection.data?.local?"External actions are simulated. ":""}The last 60 messages stay in this tab.</p>
         </div>
         {messages.length > 0 && (
           <button
-            onClick={clearHistory}
+            disabled={isLoading} onClick={clearHistory}
             className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-500 shadow-sm transition hover:bg-slate-50 hover:text-slate-700"
           >
             <RotateCcw className="h-3.5 w-3.5 animate-spin-reverse" />
@@ -159,7 +138,7 @@ export function ChatPage() {
       {/* Chat Area */}
       <Panel className="mt-5 flex flex-1 flex-col overflow-hidden p-0">
         {/* Messages */}
-        <div ref={scrollRef} className="flex-1 overflow-y-auto px-6 py-6 space-y-4">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 sm:p-6 space-y-4">
           {messages.length === 0 ? (
             <EmptyState onSelect={sendMessage} />
           ) : (
@@ -182,14 +161,14 @@ export function ChatPage() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && sendMessage(input)}
-                placeholder="Ask about incidents, run queries, or declare a war room..."
+                aria-label="Message" placeholder="Ask about incidents…"
                 className="w-full rounded-lg border border-slate-200 bg-white px-4 py-3 pr-12 text-sm text-slate-800 shadow-sm transition focus:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-100 placeholder:text-slate-400"
                 disabled={isLoading}
               />
               <kbd className="absolute right-3 top-1/2 -translate-y-1/2 hidden rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-400 sm:inline-block">↵</kbd>
             </div>
             <Button
-              onClick={() => sendMessage(input)}
+              aria-label="Send message" onClick={() => sendMessage(input)}
               disabled={!input.trim() || isLoading}
               className="h-[46px] px-4"
             >
@@ -206,13 +185,13 @@ export function ChatPage() {
 
 function EmptyState({ onSelect }: { onSelect: (prompt: string) => void }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center text-center">
+    <div className="flex min-h-full flex-col items-center justify-center text-center">
       <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 shadow-sm">
         <Zap className="h-7 w-7" />
       </div>
       <h3 className="text-lg font-semibold text-slate-800">IncisorAI Agent</h3>
       <p className="mt-2 max-w-md text-sm text-slate-500">
-        I can query your incident mesh, analyze root causes, check source health, and declare war rooms — all from natural language.
+        Ask about an incident, review recent changes, or run a read-only query.
       </p>
       <div className="mt-6 flex flex-wrap justify-center gap-2">
         {quickActions.map((action) => (
@@ -251,7 +230,7 @@ function MessageBubble({ message, onAction }: { message: ChatMessage; onAction: 
       </div>
 
       {/* Content */}
-      <div className={`flex max-w-[75%] flex-col gap-2 ${isUser ? "items-end" : ""}`}>
+      <div className={`flex min-w-0 max-w-[84%] sm:max-w-[75%] flex-col gap-2 ${isUser ? "items-end" : ""}`}>
         <div className={`rounded-xl px-4 py-3 text-sm leading-relaxed ${
           isUser
             ? "bg-slate-800 text-white"
@@ -363,7 +342,7 @@ function WarRoomActionCard({ props }: { props: Record<string, unknown> }) {
         rcaSummary: `Auto-generated incident declaration for: ${title}`
       });
       setResult({ channelName: response.channelName, message: response.message, url: (response as any).url });
-      toast.success("Incident declared successfully!");
+      toast.success(response.message);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to declare incident");
     } finally {
@@ -377,7 +356,7 @@ function WarRoomActionCard({ props }: { props: Record<string, unknown> }) {
       animate={{ opacity: 1, scale: 1 }}
       className="w-full rounded-xl border border-rose-200/60 bg-gradient-to-br from-white to-rose-50/30 p-5 shadow-sm"
     >
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <Siren className="h-4 w-4 text-rose-500" />
         <span className="text-xs font-bold uppercase tracking-wider text-rose-600">War Room</span>
       </div>
@@ -458,28 +437,9 @@ function QueryResultCard({ props }: { props: Record<string, unknown> }) {
 
   const [isPinning, setIsPinning] = useState(false);
   const [showPinForm, setShowPinForm] = useState(false);
-  const [widgetTitle, setWidgetTitle] = useState("");
+  const [widgetTitle, setWidgetTitle] = useState(query.includes("incidents")?"Incident results":"Query results");
   const [chartType, setChartType] = useState<"table" | "bar" | "line" | "area">("table");
   const [pinnedWidget, setPinnedWidget] = useState<any>(null);
-
-  // Auto-generate a descriptive title from query if possible
-  useEffect(() => {
-    if (!widgetTitle) {
-      if (query.toLowerCase().includes("github_commits")) {
-        setWidgetTitle("GitHub Commit Logs");
-        setChartType("table");
-      } else if (query.toLowerCase().includes("incidents")) {
-        setWidgetTitle("Incident Distribution");
-        setChartType("bar");
-      } else if (query.toLowerCase().includes("sentry")) {
-        setWidgetTitle("Sentry Alert Latency");
-        setChartType("line");
-      } else {
-        setWidgetTitle("SQL Query Metric");
-        setChartType("table");
-      }
-    }
-  }, [query, widgetTitle]);
 
   async function handlePin() {
     if (!widgetTitle.trim()) {
@@ -509,7 +469,7 @@ function QueryResultCard({ props }: { props: Record<string, unknown> }) {
       animate={{ opacity: 1, scale: 1 }}
       className="w-full rounded-xl border border-slate-200/60 bg-white p-4 shadow-sm"
     >
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <Database className="h-4 w-4 text-emerald-600" />
         <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">Query Result</span>
         <span className="ml-auto text-[10px] text-slate-400">{totalRows} rows • {durationMs}ms</span>
@@ -520,7 +480,7 @@ function QueryResultCard({ props }: { props: Record<string, unknown> }) {
       </code>
 
       {rows.length > 0 && (
-        <div className="overflow-auto rounded-lg border border-slate-100 mb-3">
+        <div className="max-h-80 overflow-auto rounded-lg border border-slate-100 mb-3">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
               <tr>
@@ -530,11 +490,15 @@ function QueryResultCard({ props }: { props: Record<string, unknown> }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              {rows.slice(0, 5).map((row, i) => (
+              {(query.includes("github.public_repositories") ? rows : rows.slice(0, 5)).map((row, i) => (
                 <tr key={i} className="hover:bg-slate-50/60">
                   {columns.map((col) => (
                     <td key={col} className="max-w-[150px] truncate whitespace-nowrap px-3 py-2 text-slate-600">
-                      {String(row[col] ?? "")}
+                      {col==="html_url" && /^https:\/\/github\.com\//.test(String(row[col])) ?
+                        <a className="text-emerald-700 underline" href={String(row[col])} target="_blank" rel="noopener noreferrer">Open repository ↗</a> :
+                        col==="id"&&typeof row.id==="string"&&/from incidents\b/i.test(query)
+                        ? <Link className="font-medium text-emerald-700 underline" href={"/incidents/"+encodeURIComponent(row.id)}>{row.id}</Link>
+                        : String(row[col] ?? "")}
                     </td>
                   ))}
                 </tr>
@@ -547,7 +511,7 @@ function QueryResultCard({ props }: { props: Record<string, unknown> }) {
       {pinnedWidget ? (
         <div className="flex items-center gap-2 rounded-lg border border-emerald-200/60 bg-emerald-50/40 p-2.5 text-xs text-emerald-800">
           <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-          <span>Pinned to dashboard successfully as <strong>"{pinnedWidget.title}"</strong> ({pinnedWidget.chartType})!</span>
+          <span>Pinned to dashboard successfully as <strong>{pinnedWidget.title}</strong> ({pinnedWidget.chartType})!</span>
         </div>
       ) : (
         <div className="mt-2 border-t border-slate-100 pt-3">
@@ -571,7 +535,7 @@ function QueryResultCard({ props }: { props: Record<string, unknown> }) {
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">Widget Title</label>
                 <input
                   type="text"
-                  value={widgetTitle}
+                  aria-label="Widget title" maxLength={100} value={widgetTitle}
                   onChange={(e) => setWidgetTitle(e.target.value)}
                   placeholder="E.g., Production Latency Spikes"
                   className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-emerald-400 focus:outline-none"
@@ -580,7 +544,7 @@ function QueryResultCard({ props }: { props: Record<string, unknown> }) {
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">Visualization Type</label>
-                <div className="grid grid-cols-4 gap-1">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
                   {(["table", "bar", "line", "area"] as const).map((type) => (
                     <button
                       key={type}
@@ -652,7 +616,7 @@ function StatusCard({ props }: { props: Record<string, unknown> }) {
         <span className="text-[10px] text-slate-400">{total} incidents • {totalOccurrences.toLocaleString()} events</span>
       </div>
 
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {Object.entries(bySeverity).map(([sev, count]) => {
           const config = severityConfig[sev] ?? severityConfig.low!;
           return (
@@ -687,7 +651,7 @@ function SourceHealthCard({ props }: { props: Record<string, unknown> }) {
       animate={{ opacity: 1, scale: 1 }}
       className="w-full rounded-xl border border-slate-200/60 bg-white p-4 shadow-sm"
     >
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <Activity className="h-4 w-4 text-emerald-600" />
         <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">Source Health</span>
       </div>
@@ -731,18 +695,18 @@ function RcaCard({ props }: { props: Record<string, unknown> }) {
       animate={{ opacity: 1, scale: 1 }}
       className="w-full rounded-xl border border-violet-200/60 bg-gradient-to-br from-white to-violet-50/20 p-5 shadow-sm"
     >
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <BrainCircuit className="h-4 w-4 text-violet-600" />
         <span className="text-xs font-bold uppercase tracking-wider text-violet-700">Root Cause Analysis</span>
         <span className="ml-auto text-[10px] font-semibold text-violet-500">{confidence}% confidence</span>
       </div>
 
-      <h4 className="text-sm font-semibold text-slate-800">{title}</h4>
+      <Link href={"/incidents/"+String(props.incidentId)} className="block text-sm font-semibold text-emerald-700 underline">{title}</Link>
       <Badge variant={severity as any}>{severity}</Badge>
 
       <div className={`mt-3 ${expanded ? "" : "max-h-[200px] overflow-hidden relative"}`}>
-        <div className="prose prose-sm max-w-none prose-headings:text-slate-800 prose-p:text-slate-600 prose-strong:text-slate-800 text-xs">
-          <ReactMarkdown>{markdown}</ReactMarkdown>
+        <div className="report max-w-none prose-headings:text-slate-800 prose-p:text-slate-600 prose-strong:text-slate-800 text-xs">
+          <ReactMarkdown disallowedElements={["img"]}>{markdown}</ReactMarkdown>
         </div>
         {!expanded && (
           <div className="absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-white to-transparent" />
@@ -799,7 +763,7 @@ function RevertCommitCard({ props }: { props: Record<string, unknown> }) {
         url: response.revert.url,
         message: response.message
       });
-      toast.success("Commit reverted successfully!");
+      toast.success(response.message);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to revert commit");
     } finally {
@@ -815,7 +779,7 @@ function RevertCommitCard({ props }: { props: Record<string, unknown> }) {
       className="w-full rounded-xl border-2 border-amber-300/60 bg-gradient-to-br from-white via-amber-50/20 to-rose-50/20 p-5 shadow-md"
     >
       {/* Header */}
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <div className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-100 text-amber-700">
           <AlertTriangle className="h-3.5 w-3.5" />
         </div>
@@ -866,12 +830,12 @@ function RevertCommitCard({ props }: { props: Record<string, unknown> }) {
         >
           <div className="flex items-center gap-2 text-sm font-semibold text-emerald-800">
             <CheckCircle2 className="h-4 w-4" />
-            Auto-Revert Successful
+            {result.url?"Pull request opened":"Revert simulation"}
           </div>
           <div className="mt-2 space-y-1 text-xs text-slate-600">
             <div className="flex items-center gap-2">
               <GitPullRequestDraft className="h-3 w-3 text-emerald-600" />
-              <span>PR <strong>#{result.prNumber}</strong> created on <code className="rounded bg-emerald-100 px-1 py-0.5 text-emerald-800 font-mono text-[10px]">{result.branch}</code></span>
+              <span>{result.url?"PR":"Example PR"} <strong>#{result.prNumber}</strong> on <code className="rounded bg-emerald-100 px-1 py-0.5 text-emerald-800 font-mono text-[10px]">{result.branch}</code></span>
             </div>
             <p className="text-slate-500">{result.message}</p>
           </div>
@@ -905,7 +869,7 @@ function RevertCommitCard({ props }: { props: Record<string, unknown> }) {
               <span>Creating revert PR on GitHub...</span>
             </>
           ) : (
-            <><Undo2 className="h-4 w-4" /> Auto-Revert Commit {sha.slice(0, 7)}</>
+            <><Undo2 className="h-4 w-4" /> Propose revert for {sha.slice(0, 7)}</>
           )}
         </button>
       )}
@@ -937,7 +901,7 @@ function K8sPodStatusCard({ props }: { props: Record<string, unknown> }) {
       animate={{ opacity: 1, scale: 1 }}
       className="w-full rounded-xl border border-sky-200/60 bg-white p-4 shadow-sm"
     >
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <Activity className="h-4 w-4 text-sky-600" />
         <span className="text-xs font-bold uppercase tracking-wider text-sky-700">Kubernetes Pods</span>
       </div>
@@ -1008,7 +972,7 @@ function LinearTicketCard({ props }: { props: Record<string, unknown> }) {
       animate={{ opacity: 1, scale: 1 }}
       className="w-full rounded-xl border border-indigo-200/60 bg-gradient-to-br from-white to-indigo-50/30 p-5 shadow-sm"
     >
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <div className="flex h-5 w-5 items-center justify-center rounded-md bg-indigo-600 text-white">
           <Activity className="h-3 w-3" />
         </div>
@@ -1093,7 +1057,7 @@ function SentryTraceCard({ props }: { props: Record<string, unknown> }) {
       className="w-full rounded-xl border border-rose-200/60 bg-gradient-to-br from-white via-rose-50/10 to-red-50/10 p-5 shadow-sm"
     >
       {/* Header */}
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <div className="flex h-5 w-5 items-center justify-center rounded bg-rose-600 text-white font-bold text-[10px]">
           S
         </div>
@@ -1212,7 +1176,7 @@ function PineconeMemoryCard({ props }: { props: Record<string, unknown> }) {
       className="w-full rounded-xl border border-teal-200/60 bg-gradient-to-br from-white via-teal-50/10 to-emerald-50/10 p-5 shadow-sm"
     >
       {/* Header */}
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex flex-wrap items-center gap-2 mb-3">
         <div className="flex h-5 w-5 items-center justify-center rounded bg-teal-600 text-white">
           <BrainCircuit className="h-3.5 w-3.5" />
         </div>
